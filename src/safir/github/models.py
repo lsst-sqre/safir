@@ -72,6 +72,8 @@ class GitHubRepositoryModel(BaseModel):
     https://docs.github.com/en/rest/repos/repos#get-a-repository
     """
 
+    id: int = Field(description="Unique identifier for the repository.")
+
     name: str = Field(
         title="Repository name",
         description="Excludes owner prefix.",
@@ -141,9 +143,11 @@ class GitHubPullState(StrEnum):
 
 
 class GitHubPullRequestHeadModel(BaseModel):
-    """A Pydantic model for the last commit to the head branch of a PR."""
+    """A Pydantic model for the head branch of a PR."""
 
     sha: str = Field(description="Last commit SHA of the PR head branch.")
+
+    repo: GitHubRepositoryModel = Field(description="The head repository.")
 
 
 class GitHubPullRequestModel(BaseModel):
@@ -172,7 +176,7 @@ class GitHubPullRequestModel(BaseModel):
     user: GitHubUserModel = Field(description="The user that opened the PR.")
 
     head: GitHubPullRequestHeadModel = Field(
-        description="The last commit to the head branch of the PR."
+        description="The head branch of the PR."
     )
 
 
