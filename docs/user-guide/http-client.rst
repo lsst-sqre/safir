@@ -100,7 +100,22 @@ In cases where that is expected, you will need to add a mark to tell pytest-http
    @pytest.mark.asyncio
    async def test_something() -> None: ...
 
-pytest-httpx2 unfortunately does not declare this marker, so if you use this, you will also need to add the following block to your :file:`pyproject.toml`:
+If you are using substantial mocks that set up multiple routes that may not be used for every test, adding this marker to every test will become tedious.
+In this case, consider adding the following code to :file:`tests/conftest.py` to add the marker to every test, effectively changing the pytest-httpx2 default:
+
+.. code-block:: python
+
+   import pytest
+
+
+   def pytest_collection_modifyitems(
+       config: pytest.Config, items: list[pytest.Item]
+   ) -> None:
+       for item in items:
+           item.add_marker(pytest.mark.httpx2(assert_all_called=False))
+
+pytest-httpx2 (at least as of 1.0) unfortunately does not declare this marker.
+If you use it via either of the above methods, you will also need to add the following block to your :file:`pyproject.toml`:
 
 .. code-block:: toml
 
