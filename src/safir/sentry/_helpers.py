@@ -9,9 +9,9 @@ from sentry_sdk.types import Event, Hint
 # Support Sentry 2.x or 3.x. This is only used in duration, which can handle
 # either type.
 try:
-    from sentry_sdk.traces import Span
+    from sentry_sdk.traces import Span  # type: ignore[attr-defined]
 except ImportError:
-    from sentry_sdk.tracing import Span  # type: ignore[no-redef]
+    from sentry_sdk.tracing import Span  # type: ignore[no-redef, unused-ignore]
 
 from safir.slack.webhook import SlackIgnoredException, SlackWebhookClient
 
