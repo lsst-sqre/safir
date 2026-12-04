@@ -321,7 +321,7 @@ In this case, use a slightly more complex fixture that supports parametrization 
        config_dependency.set_config_path(config_path)
        return config_dependency.config()
 
-With this fixture, any test that does not take any special actions will use the :file:`tests/data/default.yaml` configuration.
+With this fixture, any test that does not take any special actions will use the :file:`tests/data/config/default.yaml` configuration.
 A test that needs a different configuration should use indirect fixture parametrization:
 
 .. code-block:: python
@@ -332,6 +332,6 @@ A test that needs a different configuration should use indirect fixture parametr
    @pytest.mark.parametrize("config", ["other"], indirect=True)
    def test_something() -> None: ...
 
-This test will use :file:`tests/data/other.yaml` as the application configuration instead.
+This test will use :file:`tests/data/config/other.yaml` as the application configuration instead.
 Note that the test does not have to request the ``config`` fixture directly to parametrize it in this way.
 See the `pytest documentation <https://docs.pytest.org/en/stable/example/parametrize.html#indirect-parametrization>`__ for more details on indirect fixture parametrization.
