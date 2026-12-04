@@ -4,8 +4,14 @@ from datetime import UTC, datetime, timedelta
 
 import sentry_sdk
 from sentry_sdk.attachments import Attachment
-from sentry_sdk.tracing import Span
 from sentry_sdk.types import Event, Hint
+
+# Support Sentry 2.x or 3.x. This is only used in duration, which can handle
+# either type.
+try:
+    from sentry_sdk.traces import Span
+except ImportError:
+    from sentry_sdk.tracing import Span  # type: ignore[no-redef]
 
 from safir.slack.webhook import SlackIgnoredException, SlackWebhookClient
 
@@ -22,11 +28,17 @@ __all__ = [
 
 def duration(span: Span) -> timedelta:
     """Return the time spent in a span (to the present if not finished)."""
-    if span.timestamp is None:
-        timestamp = datetime.now(tz=UTC)
-    else:
-        timestamp = span.timestamp
-    return timestamp - span.start_timestamp
+    if span.start_timestamp is None:
+        return timedelta(seconds=0)
+
+    # Sentry 3.x uses end_timestamp. Sentry 2.x uses timestamp.
+    end_timestamp = getattr(span, "end_timestamp", None)
+    if end_timestamp is None:
+        end_timestamp = getattr(span, "timestamp", None)
+
+    if end_timestamp is None:
+        end_timestamp = datetime.now(tz=UTC)
+    return end_timestamp - span.start_timestamp
 
 
 def fingerprint_env_handler(event: Event, _: Hint) -> Event:
