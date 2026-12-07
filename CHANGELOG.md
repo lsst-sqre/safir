@@ -9,6 +9,27 @@ Changes for the upcoming release can be found in [changelog.d](https://github.co
 
 <!-- scriv-insert-here -->
 
+<a id='changelog-16.0.0'></a>
+## 16.0.0 (2026-12-07)
+
+### Backwards-incompatible changes
+
+- Switch from HTTPX to HTTPX2 for all Safir interfaces. HTTPX is no longer being publicly maintained and HTTPX2 appears to be the preferred replacement. See the [HTTPX2 transition guide](https://pydantic.dev/docs/httpx2/get-started/migration/) for details on how to switch. respx users should use pytest-httpx2 for appropriate fixtures and may need some additional configuration; see the [Safir documentation](https://safir.lsst.io/user-guide/http-client.html#testing-considerations) for more information.
+
+### New features
+
+- Add new `safir.pydantic.YamlBaseSettings` class that can be used as a base class for application settings. It provides a method to read the class from a YAML file, handles the camel-case validation aliases needed to follow Helm conventions, and disables setting sources other than the YAML file and environment variables.
+- Add new `safir.dependencies.config.ConfigDependency` class that can be used to create a FastAPI dependency that loads and parses a YAML configuration file lazily and returns the corresponding model.
+- Add new configuration models `CloudSqlConfig` and `DatabaseConfig` and a new way of creating database engines, `engine_manager`, that transparently supports either databases with password authentication or Cloud SQL databases with IAM authentication. The latter avoids the need for either passwords or the Cloud SQL Auth Proxy and is transparently selected when a Cloud SQL configuration is provided. Using this new database engine management approach is recommended for all users of Safir's database support code.
+- Add a new `initialize_with_engine` method to `DbSessionDependency`, allowing the dependency to be initialized with an engine created via `engine_manager` instead of wrapping engine creation in its `initialize` method.
+- Allow the arguments to `safir.database.run_migrations_online` to be a configuration model instead of a URL and a password.
+- Allow `safir.database.initialize_database` to take a configuration model instead of an already-created engine, in which case it will create the engine internally.
+- Add new `fuzzy_destruction` parameter to `safir.testing.uws.assert_job_summary_equal`. If set to true, the new default, accept destruction times within a second of the expected time. Some divergence in times can happen when the test request is passed to the Wobbly mock.
+
+### Other changes
+
+- Fix documentation pages for the `safir.pydantic` type aliases and allow direct links to their documentation.
+
 <a id='changelog-15.2.3'></a>
 ## 15.2.3 (2026-10-26)
 
