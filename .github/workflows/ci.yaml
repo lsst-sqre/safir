@@ -108,12 +108,11 @@ jobs:
           OOK_TOKEN: ${{ secrets.OOK_TOKEN }}
 
       - name: Upload to Docverse
-        uses: lsst-sqre/docverse-upload@v1
+        uses: lsst-sqre/docverse-upload@v2
         with:
           org: rubin
           project: "safir"
           dir: "docs/_build/html"
-          token: ${{ secrets.DOCVERSE_TOKEN }}
           github-token: ${{ github.token }}
           comment-on-pr: "true"
         if: >
