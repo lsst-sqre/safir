@@ -2,10 +2,13 @@
 
 from pathlib import Path
 
+import pytest
+
 from safir.github.models import (
     GitHubCheckRunStatus,
     GitHubCheckSuiteConclusion,
     GitHubCheckSuiteStatus,
+    GitHubRepoOwnerModel,
 )
 from safir.github.webhooks import (
     GitHubAppInstallationEventAction,
@@ -14,6 +17,7 @@ from safir.github.webhooks import (
     GitHubCheckRunEventAction,
     GitHubCheckRunEventModel,
     GitHubCheckSuiteEventModel,
+    GitHubEventModel,
     GitHubPullRequestEventAction,
     GitHubPullRequestEventModel,
     GitHubPushEventModel,
@@ -24,6 +28,36 @@ def read_webhook_data(filename: str) -> str:
     return (
         Path(__file__).parent.joinpath("data/webhooks", filename).read_text()
     )
+
+
+@pytest.mark.parametrize(
+    ("model", "filename"),
+    [
+        (GitHubPushEventModel, "push_event.json"),
+        (GitHubAppInstallationEventModel, "installation.json"),
+        (
+            GitHubAppInstallationRepositoriesEventModel,
+            "installation_repositories.json",
+        ),
+        (
+            GitHubPullRequestEventModel,
+            "pull_request_event.json",
+        ),
+        (
+            GitHubCheckSuiteEventModel,
+            "check_suite_completed.json",
+        ),
+        (GitHubCheckRunEventModel, "check_run_created.json"),
+    ],
+)
+def test_event_organization(
+    model: type[GitHubEventModel],
+    filename: str,
+) -> None:
+    """Test events with an organization."""
+    expected = GitHubRepoOwnerModel(login="Octocoders")
+    contents = read_webhook_data(filename)
+    assert model.model_validate_json(contents).organization == expected
 
 
 def test_push_event() -> None:
@@ -44,7 +78,7 @@ def test_installation_event() -> None:
 
     assert data.action == GitHubAppInstallationEventAction.deleted
     assert data.repositories[0].name == "Hello-World"
-    assert data.repositories[0].owner_name == "octocat"
+    assert data.repositories[0].owner_name == "Octocoders"
 
 
 def test_installation_repositories_event() -> None:
@@ -55,7 +89,7 @@ def test_installation_repositories_event() -> None:
 
     assert data.action == "added"
     assert data.repositories_added[0].name == "Space"
-    assert data.repositories_added[0].owner_name == "Codertocat"
+    assert data.repositories_added[0].owner_name == "Octocoders"
 
 
 def test_pull_request_event() -> None:
@@ -70,6 +104,8 @@ def test_pull_request_event() -> None:
     assert data.pull_request.title == "Update the README with new information."
     expected_sha = "ec26c3e57ca3a959ca5aad62de7213c562f8c821"
     assert data.pull_request.head.sha == expected_sha
+    assert data.repository.id == 186853002
+    assert data.pull_request.head.repo.id == 186853002
 
 
 def test_check_suite_completed_event() -> None:

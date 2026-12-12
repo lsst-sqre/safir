@@ -8,6 +8,7 @@ from .models import (
     GitHubCheckRunModel,
     GitHubCheckSuiteModel,
     GitHubPullRequestModel,
+    GitHubRepoOwnerModel,
     GitHubRepositoryModel,
 )
 
@@ -22,6 +23,7 @@ __all__ = [
     "GitHubCheckRunEventModel",
     "GitHubCheckSuiteEventAction",
     "GitHubCheckSuiteEventModel",
+    "GitHubEventModel",
     "GitHubPullRequestEventAction",
     "GitHubPullRequestEventModel",
     "GitHubPushEventModel",
@@ -36,7 +38,20 @@ class GitHubAppInstallationModel(BaseModel):
     id: int = Field(description="The installation ID.")
 
 
-class GitHubPushEventModel(BaseModel):
+class GitHubEventModel(BaseModel):
+    """Base model for GitHub webhook events associated with an organization."""
+
+    organization: GitHubRepoOwnerModel | None = Field(
+        None,
+        description="The GitHub organization if sent to an organization repo.",
+    )
+
+    installation: GitHubAppInstallationModel = Field(
+        description="Information about the GitHub App installation."
+    )
+
+
+class GitHubPushEventModel(GitHubEventModel):
     """A Pydantic model for the ``push`` event webhook when a commit or
     tag is pushed.
 
@@ -45,10 +60,6 @@ class GitHubPushEventModel(BaseModel):
 
     repository: GitHubRepositoryModel = Field(
         description="The repository that was pushed to."
-    )
-
-    installation: GitHubAppInstallationModel = Field(
-        description="Information about the GitHub App installation."
     )
 
     ref: str = Field(
@@ -114,7 +125,7 @@ class GitHubAppInstallationEventAction(StrEnum):
     """
 
 
-class GitHubAppInstallationEventModel(BaseModel):
+class GitHubAppInstallationEventModel(GitHubEventModel):
     """A Pydantic model for an ``installation`` webhook.
 
     https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation
@@ -126,10 +137,6 @@ class GitHubAppInstallationEventModel(BaseModel):
 
     repositories: list[GitHubAppInstallationEventRepoModel] = Field(
         description="Repositories accessible to this installation."
-    )
-
-    installation: GitHubAppInstallationModel = Field(
-        description="Information about the GitHub App installation."
     )
 
 
@@ -145,7 +152,7 @@ class GitHubAppInstallationRepositoriesEventAction(StrEnum):
     removed = "removed"
 
 
-class GitHubAppInstallationRepositoriesEventModel(BaseModel):
+class GitHubAppInstallationRepositoriesEventModel(GitHubEventModel):
     """A Pydantic model for a ``installation_repositories`` webhook.
 
     https://docs.github.com/en/webhooks/webhook-events-and-payloads#installation_repositories
@@ -161,10 +168,6 @@ class GitHubAppInstallationRepositoriesEventModel(BaseModel):
 
     repositories_removed: list[GitHubAppInstallationEventRepoModel] = Field(
         description="Repositories removed from the installation."
-    )
-
-    installation: GitHubAppInstallationModel = Field(
-        description="Information about the GitHub App installation."
     )
 
 
@@ -239,7 +242,7 @@ class GitHubPullRequestEventAction(StrEnum):
     """Conversation on a pull request was unlocked."""
 
 
-class GitHubPullRequestEventModel(BaseModel):
+class GitHubPullRequestEventModel(GitHubEventModel):
     """A Pydantic model for a ``pull_request`` webhook.
 
     https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request
@@ -247,10 +250,6 @@ class GitHubPullRequestEventModel(BaseModel):
 
     repository: GitHubRepositoryModel = Field(
         description="The repository that the pull request was opened against."
-    )
-
-    installation: GitHubAppInstallationModel = Field(
-        description="Information about the GitHub App installation."
     )
 
     action: GitHubPullRequestEventAction = Field(
@@ -281,7 +280,7 @@ class GitHubCheckSuiteEventAction(StrEnum):
     """Someone requested to re-run the check runs in a check suite."""
 
 
-class GitHubCheckSuiteEventModel(BaseModel):
+class GitHubCheckSuiteEventModel(GitHubEventModel):
     """A Pydantic model for the ``check_suite`` webhook payload.
 
     https://docs.github.com/en/webhooks/webhook-events-and-payloads#check_suite
@@ -297,10 +296,6 @@ class GitHubCheckSuiteEventModel(BaseModel):
 
     repository: GitHubRepositoryModel = Field(
         description="The repository that the check suite was run against."
-    )
-
-    installation: GitHubAppInstallationModel = Field(
-        description="Information about the GitHub App installation."
     )
 
 
@@ -324,7 +319,7 @@ class GitHubCheckRunEventAction(StrEnum):
     """Someone requested to re-run a check run."""
 
 
-class GitHubCheckRunEventModel(BaseModel):
+class GitHubCheckRunEventModel(GitHubEventModel):
     """A Pydantic model for the ``check_run`` webhook payload.
 
     https://docs.github.com/en/webhooks/webhook-events-and-payloads#check_run
@@ -336,10 +331,6 @@ class GitHubCheckRunEventModel(BaseModel):
 
     repository: GitHubRepositoryModel = Field(
         description="The repository that the check run was run against."
-    )
-
-    installation: GitHubAppInstallationModel = Field(
-        description="Information about the GitHub App installation."
     )
 
     check_run: GitHubCheckRunModel = Field(
