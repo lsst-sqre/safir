@@ -60,7 +60,7 @@ kafka = [
     "python-schema-registry-client>=2.6,<3",
 ]
 kubernetes = [
-    "kubernetes-asyncio<37"
+    "kubernetes-asyncio<38"
 ]
 redis = [
     "redis>4.5.2,<9",
