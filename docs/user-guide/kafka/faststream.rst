@@ -57,7 +57,7 @@ If you follow the above instructions for configuring the ``FastStreamErrorHandle
 
    # If a Sentry DSN is provided in an environment variable, then
    # exceptions will be reported to Sentry.
-   initialize_sentry()
+   initialize_sentry(release="1.0.0")
 
    faststream_error_handler = FastStreamErrorHandler()
 

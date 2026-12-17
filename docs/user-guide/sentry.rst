@@ -3,6 +3,7 @@ Integrating Sentry
 ##################
 
 Sentry_ is an exception reporting and tracing observability service.
+Safir uses version 3 of the Sentry Python SDK, which sends traces as streamed spans.
 It has great out-of-the-box integrations with many of the Python libaries that we use, including FastAPI_, SQLAlchemy_, and arq_.
 Most apps can get a lot of value out of Sentry by doing nothing other than calling the `init function <https://docs.sentry.io/platforms/python/#configure>`_ early in their app and using some of the helpers described here.
 
@@ -29,6 +30,17 @@ It takes a ``release`` parameter.
 For most Safir applications, you should pass the value in ``<your application>.__version__``, which is the version discovered by `setuptools-scm`_.
 It will then call ``sentry_sdk.init`` with those values and the `~safir.sentry.before_send_handler` `before_send`_ handler.
 The config values are taken from enviroment variables and not the main app config class because we want to initialize Sentry before the app configuration is initialized, especially in apps that load their config from YAML files. These environment variables are described in the `~safir.sentry.SentryConfig` model.
+
+By default, ``initialize_sentry`` limits automatic data collection, including user information, HTTP bodies, and local variables with sensitive names.
+Metadata supplied by your exception hooks, including attachments, is sent with the event.
+Pass ``data_collection`` to use your own collection settings. Omitted fields in a custom policy use the SDK's defaults.
+
+``initialize_sentry`` adds the standard library logging integration by default.
+Messages logged at ``INFO`` or higher can become breadcrumbs, and messages at ``ERROR`` or higher can create Sentry events.
+Pass your own ``LoggingIntegration`` in ``integrations`` to change these thresholds or enable Sentry Logs. Include the integration class in ``disabled_integrations`` to opt out.
+
+Self-hosted Sentry deployments need version 26.4.2 or later to ingest streamed spans.
+For changes to options you pass through ``initialize_sentry``, see the `SDK migration guide`_.
 
 Your app's `Kubernetes workload`_ template needs to specify these environment variables and their values, which might look like this:
 
@@ -85,6 +97,7 @@ And your :file:`main.py` might look like this:
 .. _configuration options: https://docs.sentry.io/platforms/python/configuration/options/
 .. _release: https://docs.sentry.io/product/releases/
 .. _Kubernetes workload: https://kubernetes.io/docs/concepts/workloads/
+.. _SDK migration guide: https://docs.sentry.io/platforms/python/migration/2.x-to-3.x
 
 .. _sentry-exceptions:
 
@@ -119,14 +132,14 @@ If Sentry sends an event that arises from reporting one of these exceptions, the
    from safir.sentry import initialize_sentry
    from safir.slack.blockkit import SlackException
 
-   initialize_sentry()
+   initialize_sentry(release="1.0.0")
 
 
    class SomeError(SlackException):
        def __init__(
            self, message: str, short: str, medium: str, long: str
        ) -> None:
-           super.__init__(message)
+           super().__init__(message)
            self.short = short
            self.medium = medium
            self.long = long
@@ -142,6 +155,7 @@ If Sentry sends an event that arises from reporting one of these exceptions, the
            info.tags["some_tag"] = self.short
            info.contexts["some_context"] = {"some_item": self.medium}
            info.attachments["some_attachment"] = self.long
+           return info
 
 
    raise SomeError(
@@ -170,7 +184,7 @@ When you want to handle Exceptions but still send notifications for them, Safir 
    from safir.slack.blockkit import SlackException
    from safir.slack.webhook import SlackWebhookClient
 
-   initialize_sentry()
+   initialize_sentry(release="1.0.0")
 
    logger = structlog.get_logger(__file__)
    slack_client = SlackWebhookClient(mock_slack.url, "App", logger)
@@ -180,7 +194,7 @@ When you want to handle Exceptions but still send notifications for them, Safir 
        def __init__(
            self, message: str, short: str, medium: str, long: str
        ) -> None:
-           super.__init__(message)
+           super().__init__(message)
            self.short = short
            self.medium = medium
            self.long = long
@@ -196,6 +210,7 @@ When you want to handle Exceptions but still send notifications for them, Safir 
            info.tags["some_tag"] = self.short
            info.contexts["some_context"] = {"some_item": self.medium}
            info.attachments["some_attachment"] = self.long
+           return info
 
 
    try:
@@ -225,17 +240,23 @@ These can be combined to create a pytest fixture that initializes Sentry in a wa
 .. code-block:: python
    :caption: conftest.py
 
-   from typing import Generator
+   from collections.abc import Generator
 
    import pytest
-   from safir.testing.sentry import Captured
+
+   from safir.sentry import before_send_handler
+   from safir.testing.sentry import (
+       Captured,
+       capture_events_fixture,
+       sentry_init_fixture,
+   )
 
 
    @pytest.fixture
    def sentry_items(monkeypatch: pytest.MonkeyPatch) -> Generator[Captured]:
-       """Mock Sentry transport and yield a list of all published events."""
+       """Collect Sentry envelopes with an in-memory transport."""
        with sentry_init_fixture() as init:
-           init(traces_sample_rate=1.0, before_send=before_send)
+           init(traces_sample_rate=1.0, before_send=before_send_handler)
            events = capture_events_fixture(monkeypatch)
            yield events()
 
@@ -269,10 +290,7 @@ These can be combined to create a pytest fixture that initializes Sentry in a wa
        assert attachment.filename == "some_attachment"
        assert "blah" in attachment.bytes.decode()
 
-       transaction = sentry_items.transactions[0]
-       assert transaction["spans"][0]["op"] == "some.operation"
-
-On a `~safir.testing.sentry.Captured` container, ``errors`` and ``transactions`` are dictionaries.
+On a `~safir.testing.sentry.Captured` container, ``errors`` is a list of dictionaries.
 Their contents are described in the `Sentry docs <https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/>`_.
 You'll probably make most of your assertions against the keys:
 
@@ -282,3 +300,23 @@ You'll probably make most of your assertions against the keys:
 * ``exception``
 
 ``attachments`` is a list of `~safir.testing.sentry.Attachment`.
+
+``spans`` is a flat list of streamed span payloads. Each span includes its name, identifiers, timestamps, and any attributes.
+Call ``sentry_sdk.flush()`` and then use `~safir.testing.sentry.Captured.wait_for_spans` to wait for the expected number of spans. The SDK can deliver span envelopes on a background thread after ``flush()`` returns.
+
+.. code-block:: python
+
+   import sentry_sdk
+
+   from safir.testing.sentry import Captured
+
+
+   def test_job_spans(sentry_items: Captured) -> None:
+       with sentry_sdk.start_span(name="job"):
+           with sentry_sdk.start_span(name="work") as span:
+               span.set_attribute("job.id", 42)
+
+       sentry_sdk.flush()
+       spans = {span["name"]: span for span in sentry_items.wait_for_spans(2)}
+       assert spans["work"]["parent_span_id"] == spans["job"]["span_id"]
+       assert spans["work"]["attributes"]["job.id"]["value"] == 42
