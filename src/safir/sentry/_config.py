@@ -43,11 +43,7 @@ class SentryConfig(BaseSettings):
         float,
         Field(
             validation_alias="SENTRY_TRACES_SAMPLE_RATE",
-            description=(
-                "Percentage of transactions to send to Sentry, expressed "
-                "as a float between 0 and 1. 0 means send no traces, 1 "
-                "means send every trace."
-            ),
+            description="Fraction of new traces to sample, between 0 and 1.",
             ge=0,
             le=1,
         ),

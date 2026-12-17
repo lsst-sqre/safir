@@ -1,12 +1,15 @@
 """Tests for Sentry helpers."""
 
+from datetime import timedelta
 from typing import override
 from unittest.mock import ANY
 
 import pytest
 import sentry_sdk
 import structlog
+from sentry_sdk.traces import NoOpSpan
 
+from safir.sentry import duration
 from safir.sentry._helpers import report_exception
 from safir.slack.blockkit import SentryEventInfo, SlackException
 from safir.slack.webhook import SlackIgnoredException, SlackWebhookClient
@@ -37,6 +40,16 @@ def test_env_fingerprint_before_send(
     sentry_sdk.capture_exception(Exception("some error"))
     (error,) = sentry_fingerprint_items.errors
     assert error["fingerprint"] == ["{{ default }}", "some_env"]
+
+
+def test_span_duration(sentry_combo_items: Captured) -> None:
+    span = sentry_sdk.start_span(name="duration-test")
+    start = span.start_timestamp
+    assert start is not None
+    assert duration(span) >= timedelta()
+    span.end(end_timestamp=start + timedelta(seconds=2))
+    assert duration(span) == timedelta(seconds=2)
+    assert duration(NoOpSpan()) == timedelta()
 
 
 def test_sentry_exception_before_send(
