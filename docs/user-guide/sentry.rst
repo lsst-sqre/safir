@@ -119,14 +119,16 @@ If Sentry sends an event that arises from reporting one of these exceptions, the
    from safir.sentry import initialize_sentry
    from safir.slack.blockkit import SlackException
 
-   initialize_sentry()
+   from . import __version__
+
+   initialize_sentry(release=__version__)
 
 
    class SomeError(SlackException):
        def __init__(
            self, message: str, short: str, medium: str, long: str
        ) -> None:
-           super.__init__(message)
+           super().__init__(message)
            self.short = short
            self.medium = medium
            self.long = long
@@ -142,6 +144,7 @@ If Sentry sends an event that arises from reporting one of these exceptions, the
            info.tags["some_tag"] = self.short
            info.contexts["some_context"] = {"some_item": self.medium}
            info.attachments["some_attachment"] = self.long
+           return info
 
 
    raise SomeError(
@@ -170,7 +173,9 @@ When you want to handle Exceptions but still send notifications for them, Safir 
    from safir.slack.blockkit import SlackException
    from safir.slack.webhook import SlackWebhookClient
 
-   initialize_sentry()
+   from . import __version__
+
+   initialize_sentry(release=__version__)
 
    logger = structlog.get_logger(__file__)
    slack_client = SlackWebhookClient(mock_slack.url, "App", logger)
@@ -180,7 +185,7 @@ When you want to handle Exceptions but still send notifications for them, Safir 
        def __init__(
            self, message: str, short: str, medium: str, long: str
        ) -> None:
-           super.__init__(message)
+           super().__init__(message)
            self.short = short
            self.medium = medium
            self.long = long
@@ -196,6 +201,7 @@ When you want to handle Exceptions but still send notifications for them, Safir 
            info.tags["some_tag"] = self.short
            info.contexts["some_context"] = {"some_item": self.medium}
            info.attachments["some_attachment"] = self.long
+           return info
 
 
    try:
