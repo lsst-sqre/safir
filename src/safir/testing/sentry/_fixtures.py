@@ -1,7 +1,7 @@
 """Fixtures for captured Sentry information and transport.
 
-Taken from the `Sentry Python SDK's unit tests
-<https://github.com/getsentry/sentry-python/blob/c6a89d64db965fe0ece6de10df38ab936af8f5e4/tests/conftest.py>`__.
+Adapted from the `Sentry Python SDK's unit tests
+<https://github.com/getsentry/sentry-python/blob/3.1.0/tests/conftest.py>`__.
 """
 
 # Copyright (c) 2018 Functional Software, Inc. dba Sentry
@@ -27,10 +27,13 @@ Taken from the `Sentry Python SDK's unit tests
 import contextlib
 from collections.abc import Callable, Generator
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 import sentry_sdk
+from sentry_sdk import scope
 from sentry_sdk.envelope import Envelope
+from sentry_sdk.scope import Scope, ScopeType, use_isolation_scope, use_scope
 
 from ._mocks import Attachment, Captured, TestTransport
 
@@ -43,18 +46,26 @@ __all__ = [
 @contextlib.contextmanager
 def sentry_init_fixture() -> Generator[Callable[..., None]]:
     """Return an init function that injects a no-op transport."""
+    global_scope = Scope(ty=ScopeType.GLOBAL)
+    isolation_scope = Scope(ty=ScopeType.ISOLATION)
+    current_scope = Scope(ty=ScopeType.CURRENT)
+    # SDK initialization mutates global span attributes as well as the client.
+    # Replace the global scope so both are isolated, including in new threads.
+    with (
+        patch.object(scope, "_global_scope", global_scope),
+        use_isolation_scope(isolation_scope),
+        use_scope(current_scope),
+        contextlib.ExitStack() as clients,
+    ):
 
-    def inner(*a: Any, **kw: Any) -> None:
-        kw.setdefault("transport", TestTransport())
-        client = sentry_sdk.Client(*a, **kw)
-        sentry_sdk.get_global_scope().set_client(client)
+        def inner(*a: Any, **kw: Any) -> None:
+            kw.setdefault("transport", TestTransport())
+            kw.setdefault("spotlight", False)
+            client = sentry_sdk.Client(*a, **kw)
+            clients.callback(client.close)
+            global_scope.set_client(client)
 
-    old_client = sentry_sdk.get_global_scope().client
-    try:
-        sentry_sdk.get_current_scope().set_client(None)
         yield inner
-    finally:
-        sentry_sdk.get_global_scope().set_client(old_client)
 
 
 def capture_events_fixture(
@@ -69,11 +80,11 @@ def capture_events_fixture(
             raise RuntimeError(msg)
         old_capture_envelope = test_client.transport.capture_envelope
 
-        captured = Captured(errors=[], transactions=[], attachments=[])
+        captured = Captured(errors=[], spans=[], attachments=[])
 
         def append(envelope: Envelope) -> None:
             for item in envelope:
-                match item.headers.get("type"):
+                match item.type:
                     case "event":
                         if item.payload.json is None:
                             raise ValueError(
@@ -81,13 +92,11 @@ def capture_events_fixture(
                                 " payload"
                             )
                         captured.errors.append(item.payload.json)
-                    case "transaction":
+                    case "span":
                         if item.payload.json is None:
-                            raise ValueError(
-                                "Sentry transaction unexpectedly missing json"
-                                " payload"
-                            )
-                        captured.transactions.append(item.payload.json)
+                            msg = "Sentry span batch unexpectedly missing JSON"
+                            raise ValueError(msg)
+                        captured.spans.extend(item.payload.json["items"])
                     case "attachment":
                         captured.attachments.append(
                             Attachment(

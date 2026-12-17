@@ -13,7 +13,11 @@ from safir.sentry import duration
 from safir.sentry._helpers import report_exception
 from safir.slack.blockkit import SentryEventInfo, SlackException
 from safir.slack.webhook import SlackIgnoredException, SlackWebhookClient
-from safir.testing.sentry import Captured
+from safir.testing.sentry import (
+    Captured,
+    capture_events_fixture,
+    sentry_init_fixture,
+)
 from safir.testing.slack._mocks import MockSlackWebhook
 
 
@@ -50,6 +54,74 @@ def test_span_duration(sentry_combo_items: Captured) -> None:
     span.end(end_timestamp=start + timedelta(seconds=2))
     assert duration(span) == timedelta(seconds=2)
     assert duration(NoOpSpan()) == timedelta()
+
+
+def test_capture_spans(sentry_combo_items: Captured) -> None:
+    with pytest.raises(TimeoutError, match="0/1 captured"):
+        sentry_combo_items.wait_for_spans(1, timeout=0)
+
+    with sentry_sdk.start_span(name="parent"):
+        with sentry_sdk.start_span(name="child") as span:
+            span.set_attribute("test.count", 42)
+    sentry_sdk.flush()
+
+    captured_spans = sentry_combo_items.wait_for_spans(2)
+    spans = {span["name"]: span for span in captured_spans}
+    assert set(spans) == {"parent", "child"}
+    assert spans["child"]["trace_id"] == spans["parent"]["trace_id"]
+    assert spans["child"]["parent_span_id"] == spans["parent"]["span_id"]
+    assert spans["child"]["attributes"]["test.count"]["value"] == 42
+
+
+def test_sentry_fixture_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
+    global_scope = sentry_sdk.get_global_scope()
+    client = global_scope.client
+    isolation_scope = sentry_sdk.get_isolation_scope()
+    current_scope = sentry_sdk.get_current_scope()
+    events = capture_events_fixture(monkeypatch)
+
+    with sentry_init_fixture() as init_outer:
+        init_outer(environment="outer")
+        outer_client = sentry_sdk.get_client()
+        outer_events = events()
+        sentry_sdk.get_global_scope().set_tag("global", "outer")
+        sentry_sdk.get_current_scope().set_tag("current", "outer")
+        sentry_sdk.set_tag("isolation", "outer")
+        sentry_sdk.add_attachment(bytes=b"outer", filename="outer.txt")
+
+        with (
+            pytest.raises(RuntimeError, match="test failure"),
+            sentry_init_fixture() as init_inner,
+        ):
+            init_inner(environment="inner")
+            inner_client = sentry_sdk.get_client()
+            inner_events = events()
+            sentry_sdk.set_tag("isolation", "inner")
+            sentry_sdk.capture_exception(ValueError("inner"))
+            raise RuntimeError("test failure")
+
+        assert inner_client.transport is None
+        assert sentry_sdk.get_client() is outer_client
+        sentry_sdk.capture_exception(ValueError("outer"))
+
+    assert outer_client.transport is None
+    assert sentry_sdk.get_global_scope() is global_scope
+    assert global_scope.client is client
+    assert sentry_sdk.get_isolation_scope() is isolation_scope
+    assert sentry_sdk.get_current_scope() is current_scope
+    (inner_error,) = inner_events.errors
+    assert inner_error["environment"] == "inner"
+    assert inner_error["tags"] == {"isolation": "inner"}
+    assert inner_events.attachments == []
+    (outer_error,) = outer_events.errors
+    assert outer_error["environment"] == "outer"
+    assert outer_error["tags"] == dict.fromkeys(
+        ("global", "current", "isolation"), "outer"
+    )
+    (outer_attachment,) = outer_events.attachments
+    assert outer_attachment.filename == "outer.txt"
+    assert outer_attachment.bytes == b"outer"
+    assert outer_attachment.content_type == "text/plain"
 
 
 def test_sentry_exception_before_send(

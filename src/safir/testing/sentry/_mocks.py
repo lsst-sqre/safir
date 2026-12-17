@@ -25,6 +25,7 @@ Taken from the `Sentry Python SDK's unit tests
 # IN THE SOFTWARE.
 
 from dataclasses import dataclass
+from time import monotonic, sleep
 from typing import Any, override
 
 from sentry_sdk.envelope import Envelope
@@ -51,8 +52,30 @@ class Captured:
     """A container for interesting items sent to Sentry."""
 
     errors: list[dict[str, Any]]
-    transactions: list[dict[str, Any]]
+    spans: list[dict[str, Any]]
     attachments: list[Attachment]
+
+    def wait_for_spans(
+        self, count: int, *, timeout: float = 5.0
+    ) -> list[dict[str, Any]]:
+        """Wait for at least ``count`` spans and return a snapshot.
+
+        Span envelopes can reach the transport on a background thread even
+        after ``sentry_sdk.flush()`` returns. Flush first to submit any partial
+        batches. Raise `TimeoutError` if too few spans arrive within the given
+        timeout in seconds.
+        """
+        deadline = monotonic() + timeout
+        while len(self.spans) < count:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                msg = (
+                    f"Sentry span capture timed out "
+                    f"({len(self.spans)}/{count} captured)"
+                )
+                raise TimeoutError(msg)
+            sleep(min(remaining, 0.01))
+        return self.spans.copy()
 
 
 class TestTransport(Transport):
