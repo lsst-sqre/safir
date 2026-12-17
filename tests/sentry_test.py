@@ -1,15 +1,20 @@
 """Tests for Sentry helpers."""
 
+import logging
+from collections.abc import Callable, Generator
 from datetime import timedelta
-from typing import override
-from unittest.mock import ANY
+from typing import Any, override
+from unittest.mock import ANY, Mock
 
 import pytest
 import sentry_sdk
 import structlog
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.traces import NoOpSpan
 
-from safir.sentry import duration
+from safir.sentry import duration, initialize_sentry
 from safir.sentry._helpers import report_exception
 from safir.slack.blockkit import SentryEventInfo, SlackException
 from safir.slack.webhook import SlackIgnoredException, SlackWebhookClient
@@ -36,6 +41,109 @@ class SomeError(SlackException):
         info.tags["woo"] = self.woo
         info.contexts["foo"] = {"bar": self.bar}
         return info
+
+
+@pytest.fixture
+def initialize_test_sentry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Generator[Callable[..., Captured]]:
+    """Use the application initializer with an isolated test transport."""
+    monkeypatch.setenv("SENTRY_DSN", "https://public@example.invalid/1")
+    monkeypatch.setenv("SENTRY_ENVIRONMENT", "test_env")
+    monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "0.25")
+    with sentry_init_fixture() as init:
+        monkeypatch.setattr(sentry_sdk, "init", init)
+
+        def initialize(**options: Any) -> Captured:
+            initialize_sentry("test-release", **options)
+            return capture_events_fixture(monkeypatch)()
+
+        yield initialize
+
+
+@pytest.mark.parametrize("dsn", [None, ""])
+def test_initialize_sentry_without_dsn(
+    dsn: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if dsn is None:
+        monkeypatch.delenv("SENTRY_DSN", raising=False)
+    else:
+        monkeypatch.setenv("SENTRY_DSN", dsn)
+    monkeypatch.delenv("SENTRY_ENVIRONMENT", raising=False)
+    init = Mock()
+    monkeypatch.setattr(sentry_sdk, "init", init)
+    initialize_sentry("test-release")
+    init.assert_not_called()
+
+
+def test_initialize_sentry_fastapi(
+    initialize_test_sentry: Callable[..., Captured],
+) -> None:
+    app = FastAPI()
+
+    @app.post("/fail")
+    async def fail(request: Request) -> None:
+        body = await request.json()
+        password = body["password"]
+        assert password
+        raise SomeError("hoo", "baz", "someuser")
+
+    captured = initialize_test_sentry()
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/fail", json={"password": "sensitive"})
+    assert response.status_code == 500
+    assert sentry_sdk.get_client().options["traces_sample_rate"] == 0.25
+
+    (error,) = captured.errors
+    assert error["fingerprint"] == ["{{ default }}", "test_env"]
+    assert error["release"] == "test-release"
+    assert error["user"]["username"] == "someuser"
+    assert error["tags"]["woo"] == "hoo"
+    assert error["contexts"]["foo"] == {"bar": "baz"}
+    assert not error["request"].get("data")
+    frames = error["exception"]["values"][-1]["stacktrace"]["frames"]
+    frame = next(frame for frame in frames if frame["function"] == "fail")
+    assert "sensitive" not in frame["vars"]["password"]
+
+
+@pytest.mark.parametrize(
+    ("options", "expected_messages"),
+    [
+        ({}, ["error message", "critical message"]),
+        ({"default_integrations": False}, []),
+        ({"disabled_integrations": [LoggingIntegration]}, []),
+        (
+            {
+                "integrations": [
+                    LoggingIntegration(event_level=logging.CRITICAL)
+                ]
+            },
+            ["critical message"],
+        ),
+    ],
+    ids=["default", "disable-defaults", "disable-logging", "custom"],
+)
+def test_initialize_sentry_logging(
+    options: dict[str, Any],
+    expected_messages: list[str],
+    initialize_test_sentry: Callable[..., Captured],
+) -> None:
+    captured = initialize_test_sentry(**options)
+    logger = logging.getLogger("safir.sentry.test")
+    logger.error("error message")
+    logger.critical("critical message")
+    assert [e["logentry"]["message"] for e in captured.errors] == (
+        expected_messages
+    )
+
+
+def test_initialize_sentry_custom_data_collection(
+    initialize_test_sentry: Callable[..., Captured],
+) -> None:
+    initialize_test_sentry(data_collection={"stack_frame_variables": False})
+    options = sentry_sdk.get_client().options["data_collection"]
+    assert options["stack_frame_variables"] is False
+    assert options["user_info"] is True
 
 
 def test_env_fingerprint_before_send(
