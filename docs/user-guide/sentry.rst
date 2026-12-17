@@ -79,6 +79,37 @@ And your :file:`main.py` might look like this:
 
    app = FastAPI(title="My App", lifespan=lifespan, ...)
 
+.. _sentry-data-collection:
+
+Data sent to Sentry
+-------------------
+
+By default, the Sentry SDK sends request bodies, cookies, and the values of local variables to Sentry without filtering out secrets.
+`~safir.sentry.initialize_sentry` sets a more restrictive `data_collection`_ option:
+
+* Cookies, request and response bodies, user information, database query parameters, queue messages, and GraphQL, generative AI, and MCP content are not collected.
+* Headers, query parameters, and local variables in stack traces are collected, but their values are filtered if their names look sensitive.
+
+.. warning::
+
+   Only the names of local variables are checked, not their contents.
+   A secret inside a dictionary or other data structure will still be sent to Sentry.
+   This includes the ``scope`` and ``request`` variables in Starlette and FastAPI stack frames, which contain the unfiltered request headers, including ``Authorization`` and ``Cookie``.
+   Use `pydantic.SecretStr` to hold secrets wherever possible.
+
+To change some of these settings, pass ``data_collection`` to `~safir.sentry.initialize_sentry`.
+Each top-level key replaces the Safir default for that key, and the rest of the defaults still apply.
+
+.. code-block:: python
+
+   initialize_sentry(
+       release=__version__,
+       data_collection={"http_bodies": ["incoming_request"]},
+   )
+
+If you call ``sentry_sdk.init`` directly, none of these restrictions apply unless you set them yourself.
+
+.. _data_collection: https://docs.sentry.io/platforms/python/configuration/options/#data_collection
 .. _before_send: https://docs.sentry.io/platforms/python/configuration/options/#before_send
 .. _traces_sample_rate: https://docs.sentry.io/platforms/python/configuration/options/#traces_sample_rate
 .. _setuptools-scm: https://github.com/pypa/setuptools-scm

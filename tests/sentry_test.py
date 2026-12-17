@@ -1,5 +1,6 @@
 """Tests for Sentry helpers."""
 
+import json
 import threading
 from datetime import timedelta
 from typing import override
@@ -8,7 +9,8 @@ from unittest.mock import ANY
 import pytest
 import sentry_sdk
 import structlog
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from sentry_sdk import logger as sentry_logger
 
@@ -166,6 +168,33 @@ def sentry_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "1")
 
 
+def make_failing_request() -> None:
+    """Make a request with secrets everywhere to a handler that fails."""
+    app = FastAPI()
+
+    @app.post("/fail/{name}")
+    async def fail(name: str, request: Request) -> None:
+        body = await request.json()
+        password = body["password"]
+        cookie = request.cookies["gafaelfawr"]
+        harmless = "harmless-local"
+        raise ValueError(f"{len(password)} {len(cookie)} {len(harmless)}")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    r = client.post(
+        "/fail/foo",
+        params={"token": "secret-query", "color": "harmless-query"},
+        json={"password": "secret-body"},
+        headers={
+            "Authorization": "Bearer secret-header",
+            "Cookie": "gafaelfawr=secret-cookie",
+            "X-Auth-Request-User": "secret-user",
+            "X-Forwarded-For": "192.0.2.1",
+        },
+    )
+    assert r.status_code == 500
+
+
 def test_spans(sentry_combo_items: Captured) -> None:
     assert sentry_combo_items.spans == []
 
@@ -256,3 +285,41 @@ def test_duration(sentry_combo_items: Captured) -> None:
     assert span.start_timestamp
     assert span.end_timestamp
     assert duration(span) == span.end_timestamp - span.start_timestamp
+
+
+@pytest.mark.usefixtures("sentry_env")
+def test_initialize_secrets() -> None:
+    with capture_sentry(initialize_sentry, release="1.0.0") as captured:
+        make_failing_request()
+
+    (error,) = captured.errors
+    assert error["release"] == "1.0.0"
+    assert error["fingerprint"] == ["{{ default }}", "some_env"]
+    (span,) = [s for s in captured.spans if s["is_segment"]]
+    for request in (error["request"], span):
+        serialized = json.dumps(request)
+        assert "secret-" not in serialized
+        assert "192.0.2.1" not in serialized
+        assert "harmless-query" in serialized
+
+    frames = error["exception"]["values"][0]["stacktrace"]["frames"]
+    assert frames[-1]["function"] == "fail"
+    local_vars = frames[-1]["vars"]
+    assert local_vars["harmless"] == "'harmless-local'"
+    assert "secret-" not in json.dumps(local_vars["password"])
+    assert "secret-" not in json.dumps(local_vars["cookie"])
+
+
+@pytest.mark.usefixtures("sentry_env")
+def test_initialize_data_collection() -> None:
+    with capture_sentry(
+        initialize_sentry,
+        release="1.0.0",
+        data_collection={"http_bodies": ["incoming_request"]},
+    ) as captured:
+        make_failing_request()
+
+    # The overridden setting should change but the other defaults should not.
+    (error,) = captured.errors
+    assert error["request"]["data"] == {"password": "secret-body"}
+    assert "cookies" not in error["request"]

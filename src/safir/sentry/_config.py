@@ -6,10 +6,39 @@ from typing import Annotated, Any
 import sentry_sdk
 from pydantic import Field
 from pydantic_settings import BaseSettings
+from sentry_sdk.types import DataCollectionUserOptions
 
 from safir.sentry._helpers import before_send_handler
 
 __all__ = ["SentryConfig", "initialize_sentry", "should_enable_sentry"]
+
+_IDENTIFYING_TERMS = ["forwarded", "-ip", "remote-", "via", "-user"]
+"""Extra terms that mark headers and query parameters as identifying users."""
+
+_DEFAULT_DATA_COLLECTION: DataCollectionUserOptions = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_headers": {
+        "request": {
+            "mode": "denylist",
+            "terms": [*_IDENTIFYING_TERMS, "cookie"],
+        }
+    },
+    "http_bodies": [],
+    "url_query_params": {"mode": "denylist", "terms": _IDENTIFYING_TERMS},
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+    "database_query_data": False,
+    "queues": False,
+    "stack_frame_variables": {"mode": "denylist", "terms": ["cookie"]},
+}
+"""Default restrictions on the data that Sentry collects.
+
+The defaults in the Sentry SDK send request bodies, cookies, and the values of
+local variables without filtering out secrets. The terms are added to the
+SDK's own list of sensitive terms, and match any part of a name.
+"""
 
 
 class SentryConfig(BaseSettings):
@@ -68,20 +97,33 @@ def initialize_sentry(release: str, **additional_kwargs: Any) -> None:
     `~safir.sentry.before_send_handler` so that
     `~safir.slack.blockkit.SlackException` values can be used.
 
+    Unlike the Sentry SDK defaults, data that may contain secrets or identify
+    users, such as cookies and request bodies, is not collected, and local
+    variables with sensitive-looking names are filtered out of stack traces.
+
     Parameters
     ----------
     release
         The version of this application that should be sent \
         with every Sentry event. For most Safir applications, you should pass \
         the value in ``<package>.__version__``.
+    **additional_kwargs
+        Additional arguments to pass to ``sentry_sdk.init``. Any top-level \
+        keys in ``data_collection`` replace the corresponding Safir defaults, \
+        and the rest of the defaults still apply.
     """
     if not should_enable_sentry():
         return
 
     config = SentryConfig()
     kwargs = config.model_dump()
+    data_collection: DataCollectionUserOptions = {
+        **_DEFAULT_DATA_COLLECTION,
+        **(additional_kwargs.pop("data_collection", None) or {}),
+    }
     sentry_sdk.init(
         before_send=before_send_handler,
+        data_collection=data_collection,
         release=release,
         **kwargs,
         **additional_kwargs,
