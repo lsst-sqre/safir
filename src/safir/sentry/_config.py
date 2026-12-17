@@ -1,11 +1,15 @@
 """Sentry configuration helpers."""
 
+import logging
 import os
+from collections.abc import Iterable
 from typing import Annotated, Any
 
 import sentry_sdk
 from pydantic import Field
 from pydantic_settings import BaseSettings
+from sentry_sdk.integrations import Integration
+from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.types import DataCollectionUserOptions
 
 from safir.sentry._helpers import before_send_handler
@@ -97,9 +101,12 @@ def initialize_sentry(release: str, **additional_kwargs: Any) -> None:
     `~safir.sentry.before_send_handler` so that
     `~safir.slack.blockkit.SlackException` values can be used.
 
-    Unlike the Sentry SDK defaults, data that may contain secrets or identify
-    users, such as cookies and request bodies, is not collected, and local
-    variables with sensitive-looking names are filtered out of stack traces.
+    Two defaults differ from those of the Sentry SDK:
+
+    * Data that may contain secrets or identify users, such as cookies and
+      request bodies, is not collected, and local variables with
+      sensitive-looking names are filtered out of stack traces.
+    * Messages logged at the error level or higher create Sentry events.
 
     Parameters
     ----------
@@ -110,7 +117,9 @@ def initialize_sentry(release: str, **additional_kwargs: Any) -> None:
     **additional_kwargs
         Additional arguments to pass to ``sentry_sdk.init``. Any top-level \
         keys in ``data_collection`` replace the corresponding Safir defaults, \
-        and the rest of the defaults still apply.
+        and the rest of the defaults still apply. If ``integrations`` \
+        contains a ``LoggingIntegration``, it is used instead of the Safir \
+        default.
     """
     if not should_enable_sentry():
         return
@@ -121,10 +130,30 @@ def initialize_sentry(release: str, **additional_kwargs: Any) -> None:
         **_DEFAULT_DATA_COLLECTION,
         **(additional_kwargs.pop("data_collection", None) or {}),
     }
+    integrations = _add_logging_integration(
+        additional_kwargs.pop("integrations", None) or []
+    )
     sentry_sdk.init(
         before_send=before_send_handler,
         data_collection=data_collection,
+        integrations=integrations,
         release=release,
         **kwargs,
         **additional_kwargs,
     )
+
+
+def _add_logging_integration(
+    integrations: Iterable[Integration],
+) -> list[Integration]:
+    """Add the default logging integration unless one was provided.
+
+    The Sentry SDK does not enable this integration itself, and by default it
+    sends Sentry logs instead of creating events.
+    """
+    result = list(integrations)
+    if not any(isinstance(i, LoggingIntegration) for i in result):
+        result.append(
+            LoggingIntegration(level=None, event_level=logging.ERROR)
+        )
+    return result

@@ -1,6 +1,7 @@
 """Tests for Sentry helpers."""
 
 import json
+import logging
 import threading
 from datetime import timedelta
 from typing import override
@@ -13,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from sentry_sdk import logger as sentry_logger
+from sentry_sdk.integrations.logging import LoggingIntegration
 
 from safir.sentry import duration, initialize_sentry, report_exception
 from safir.slack.blockkit import SentryEventInfo, SlackException
@@ -323,3 +325,24 @@ def test_initialize_data_collection() -> None:
     (error,) = captured.errors
     assert error["request"]["data"] == {"password": "secret-body"}
     assert "cookies" not in error["request"]
+
+
+@pytest.mark.usefixtures("sentry_env")
+def test_initialize_logging() -> None:
+    logger = logging.getLogger("safir.tests.sentry")
+    with capture_sentry(initialize_sentry, release="1.0.0") as captured:
+        logger.warning("some warning")
+        logger.error("some error")
+    (error,) = captured.errors
+    assert error["logentry"]["message"] == "some error"
+
+
+@pytest.mark.usefixtures("sentry_env")
+def test_initialize_logging_override() -> None:
+    with capture_sentry(
+        initialize_sentry,
+        release="1.0.0",
+        integrations=[LoggingIntegration(level=None)],
+    ) as captured:
+        logging.getLogger("safir.tests.sentry").error("some error")
+    assert captured.errors == []

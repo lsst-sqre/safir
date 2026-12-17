@@ -109,7 +109,15 @@ Each top-level key replaces the Safir default for that key, and the rest of the 
 
 If you call ``sentry_sdk.init`` directly, none of these restrictions apply unless you set them yourself.
 
+Logged errors
+-------------
+
+`~safir.sentry.initialize_sentry` configures Sentry to create an event for every message logged at the error level or higher.
+The Sentry SDK does not do this by default.
+To change this, pass your own `LoggingIntegration`_ in the ``integrations`` argument.
+
 .. _data_collection: https://docs.sentry.io/platforms/python/configuration/options/#data_collection
+.. _LoggingIntegration: https://docs.sentry.io/platforms/python/integrations/logging/
 .. _before_send: https://docs.sentry.io/platforms/python/configuration/options/#before_send
 .. _traces_sample_rate: https://docs.sentry.io/platforms/python/configuration/options/#traces_sample_rate
 .. _setuptools-scm: https://github.com/pypa/setuptools-scm
