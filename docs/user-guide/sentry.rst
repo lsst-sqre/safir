@@ -224,7 +224,9 @@ Safir includes some functions to build pytest_ fixtures to assert you're sending
 
 * `~safir.testing.sentry.sentry_init_fixture` will yield a function that can be used to initialize Sentry such that it won't actually try to send any events.
   It takes the same arguments as the `normal sentry init function <https://docs.sentry.io/platforms/python/configuration/options/>`_.
+  By default, it turns off backpressure handling and session tracking, since they run in background threads.
 * `~safir.testing.sentry.capture_events_fixture` will return a function that will patch the sentry client to collect events into a container instead of sending them over the wire, and return the container.
+  Spans, Sentry logs, and Sentry metrics are added to the container as soon as they are created, rather than batched and sent from a background thread, so tests can check them right away.
 
 These can be combined to create a pytest fixture that initializes Sentry in a way specific to your app, and passes the event container to your test function, where you can make assertions against the captured events.
 
@@ -234,14 +236,19 @@ These can be combined to create a pytest fixture that initializes Sentry in a wa
    from typing import Generator
 
    import pytest
-   from safir.testing.sentry import Captured
+   from safir.sentry import before_send_handler
+   from safir.testing.sentry import (
+       Captured,
+       capture_events_fixture,
+       sentry_init_fixture,
+   )
 
 
    @pytest.fixture
    def sentry_items(monkeypatch: pytest.MonkeyPatch) -> Generator[Captured]:
        """Mock Sentry transport and yield a list of all published events."""
        with sentry_init_fixture() as init:
-           init(traces_sample_rate=1.0, before_send=before_send)
+           init(traces_sample_rate=1.0, before_send=before_send_handler)
            events = capture_events_fixture(monkeypatch)
            yield events()
 
@@ -275,10 +282,14 @@ These can be combined to create a pytest fixture that initializes Sentry in a wa
        assert attachment.filename == "some_attachment"
        assert "blah" in attachment.bytes.decode()
 
-       transaction = sentry_items.transactions[0]
-       assert transaction["spans"][0]["op"] == "some.operation"
+       # Check that the expected spans were sent. Spans are in the order in
+       # which they finished, so children come before their parents.
+       child, parent = sentry_items.spans
+       assert child["name"] == "some child"
+       assert child["parent_span_id"] == parent["span_id"]
+       assert child["attributes"]["sentry.op"] == "some.operation"
 
-On a `~safir.testing.sentry.Captured` container, ``errors`` and ``transactions`` are dictionaries.
+On a `~safir.testing.sentry.Captured` container, ``errors`` is a list of dictionaries.
 Their contents are described in the `Sentry docs <https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/>`_.
 You'll probably make most of your assertions against the keys:
 
@@ -288,3 +299,11 @@ You'll probably make most of your assertions against the keys:
 * ``exception``
 
 ``attachments`` is a list of `~safir.testing.sentry.Attachment`.
+
+``spans`` is a flat list of dictionaries, one for each finished span, with the keys ``name``, ``status``, ``trace_id``, ``span_id``, ``parent_span_id`` (if the span has a parent), ``is_segment``, ``start_timestamp``, ``end_timestamp``, and ``attributes``.
+
+``logs`` is a list of dictionaries, one for each `Sentry log <https://docs.sentry.io/platforms/python/logs/>`__, with the keys ``body``, ``severity_text``, ``severity_number``, ``time_unix_nano``, ``trace_id``, ``span_id``, and ``attributes``.
+
+``metrics`` is a list of dictionaries, one for each `Sentry metric <https://docs.sentry.io/platforms/python/metrics/>`__, with the keys ``name``, ``type``, ``value``, ``unit``, ``timestamp``, ``trace_id``, ``span_id``, and ``attributes``.
+
+In spans, logs, and metrics, each value in ``attributes`` is the bare value of the attribute.

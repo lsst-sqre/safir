@@ -1,16 +1,25 @@
 """Tests for Sentry helpers."""
 
+import threading
+from datetime import timedelta
 from typing import override
 from unittest.mock import ANY
 
 import pytest
 import sentry_sdk
 import structlog
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sentry_sdk import logger as sentry_logger
 
-from safir.sentry._helpers import report_exception
+from safir.sentry import duration, report_exception
 from safir.slack.blockkit import SentryEventInfo, SlackException
 from safir.slack.webhook import SlackIgnoredException, SlackWebhookClient
-from safir.testing.sentry import Captured
+from safir.testing.sentry import (
+    Captured,
+    capture_events_fixture,
+    sentry_init_fixture,
+)
 from safir.testing.slack._mocks import MockSlackWebhook
 
 
@@ -151,3 +160,80 @@ async def test_report_exception_ignores(
 
     assert mock_slack.messages == []
     assert sentry_combo_items.errors == []
+
+
+def test_spans(sentry_combo_items: Captured) -> None:
+    assert sentry_combo_items.spans == []
+
+    with sentry_sdk.start_span(name="parent"):
+        with sentry_sdk.start_span(
+            name="child", attributes={"sentry.op": "some.op", "count": 2}
+        ):
+            pass
+
+    child, parent = sentry_combo_items.spans
+    assert parent["name"] == "parent"
+    assert parent["is_segment"]
+    assert child["name"] == "child"
+    assert child["parent_span_id"] == parent["span_id"]
+    assert child["attributes"]["sentry.op"] == "some.op"
+    assert child["attributes"]["count"] == 2
+
+    # Reading spans again should not lose or duplicate any.
+    with sentry_sdk.start_span(name="another"):
+        pass
+    names = [s["name"] for s in sentry_combo_items.spans]
+    assert names == ["child", "parent", "another"]
+    assert sentry_combo_items.errors == []
+
+
+def test_logs_and_metrics(sentry_combo_items: Captured) -> None:
+    sentry_logger.info("Hello {name}", name="world")
+    sentry_sdk.metrics.count("things", 2, attributes={"color": "blue"})
+
+    (log,) = sentry_combo_items.logs
+    assert log["body"] == "Hello world"
+    assert log["severity_text"] == "info"
+    assert log["attributes"]["sentry.message.parameter.name"] == "world"
+
+    (metric,) = sentry_combo_items.metrics
+    assert metric["name"] == "things"
+    assert metric["type"] == "counter"
+    assert metric["value"] == 2
+    assert metric["attributes"]["color"] == "blue"
+
+
+@pytest.mark.asyncio
+async def test_no_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing Sentry does in a request starts a background thread."""
+    app = FastAPI()
+
+    @app.get("/")
+    async def handler() -> None:
+        sentry_logger.info("log")
+        sentry_sdk.metrics.count("metric", 1)
+        raise ValueError("error")
+
+    threads = set(threading.enumerate())
+    with sentry_init_fixture() as init:
+        init(traces_sample_rate=1.0)
+        captured = capture_events_fixture(monkeypatch)()
+        transport = ASGITransport(app=app, raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url="http://t") as c:
+            r = await c.get("/")
+            assert r.status_code == 500
+        assert set(threading.enumerate()) == threads
+    assert captured.spans
+    assert len(captured.logs) == 1
+    assert len(captured.metrics) == 1
+    assert len(captured.errors) == 1
+
+
+def test_duration(sentry_combo_items: Captured) -> None:
+    with sentry_sdk.start_span(name="span") as span:
+        first = duration(span)
+        assert timedelta(seconds=0) <= first < timedelta(seconds=5)
+        assert duration(span) >= first
+    assert span.start_timestamp
+    assert span.end_timestamp
+    assert duration(span) == span.end_timestamp - span.start_timestamp

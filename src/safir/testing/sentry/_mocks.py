@@ -1,7 +1,7 @@
 """Mocks for captured Sentry information and transport.
 
 Taken from the `Sentry Python SDK's unit tests
-<https://github.com/getsentry/sentry-python/blob/c6a89d64db965fe0ece6de10df38ab936af8f5e4/tests/conftest.py>`__.
+<https://github.com/getsentry/sentry-python/blob/3.1.0/tests/conftest.py>`__.
 """
 
 # Copyright (c) 2018 Functional Software, Inc. dba Sentry
@@ -48,15 +48,35 @@ class Attachment:
 
 @dataclass
 class Captured:
-    """A container for interesting items sent to Sentry."""
+    """A container for interesting items sent to Sentry.
+
+    Logs, metrics, and spans are recorded as soon as they are created, rather
+    than batched and sent from a background thread. Each value in their
+    ``attributes`` is the bare value, without the type information that
+    Sentry sends with it.
+    """
 
     errors: list[dict[str, Any]]
-    transactions: list[dict[str, Any]]
+    """Captured error events."""
+
     attachments: list[Attachment]
+    """Captured attachments."""
+
+    spans: list[dict[str, Any]]
+    """Finished spans, in the order they finished."""
+
+    logs: list[dict[str, Any]]
+    """Captured Sentry logs."""
+
+    metrics: list[dict[str, Any]]
+    """Captured Sentry metrics."""
 
 
 class TestTransport(Transport):
     """A transport that doesn't actually transport anything."""
+
+    __test__ = False
+    """Tell pytest that this is not a test class."""
 
     def __init__(self) -> None:
         Transport.__init__(self)
