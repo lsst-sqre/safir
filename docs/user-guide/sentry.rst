@@ -29,6 +29,18 @@ It takes a ``release`` parameter.
 For most Safir applications, you should pass the value in ``<your application>.__version__``, which is the version discovered by `setuptools-scm`_.
 It will then call ``sentry_sdk.init`` with those values and the `~safir.sentry.before_send_handler` `before_send`_ handler.
 The config values are taken from enviroment variables and not the main app config class because we want to initialize Sentry before the app configuration is initialized, especially in apps that load their config from YAML files. These environment variables are described in the `~safir.sentry.SentryConfig` model.
+Any additional keyword arguments are passed to ``sentry_sdk.init``.
+
+`~safir.sentry.initialize_sentry` also changes some Sentry SDK defaults to approximate the behavior of version 2 of the Sentry SDK, since the version 3 defaults collect much more potentially sensitive data:
+
+* The data_collection_ option is set to collect roughly what version 2 of the Sentry SDK collected with ``send_default_pii=False``.
+  Request bodies, user information, database query parameters, and queue message bodies are not sent.
+  Local variables, headers, cookies, and query parameters whose names look sensitive (``token``, ``password``, ``cookie``, and so forth) are filtered.
+  To change this, pass a ``data_collection`` argument.
+  Its keys override the corresponding keys of the Safir default, so you only need to pass the keys you want to change.
+* Messages logged at error level or higher are sent to Sentry as events, and lower-level messages are recorded as breadcrumbs.
+  Logged messages are not sent to Sentry as `Sentry logs`_.
+  To change this, pass an ``integrations`` argument that includes your own ``LoggingIntegration``.
 
 Your app's `Kubernetes workload`_ template needs to specify these environment variables and their values, which might look like this:
 
@@ -80,6 +92,8 @@ And your :file:`main.py` might look like this:
    app = FastAPI(title="My App", lifespan=lifespan, ...)
 
 .. _before_send: https://docs.sentry.io/platforms/python/configuration/options/#before_send
+.. _data_collection: https://docs.sentry.io/platforms/python/configuration/options/#data_collection
+.. _Sentry logs: https://docs.sentry.io/platforms/python/logs/
 .. _traces_sample_rate: https://docs.sentry.io/platforms/python/configuration/options/#traces_sample_rate
 .. _setuptools-scm: https://github.com/pypa/setuptools-scm
 .. _configuration options: https://docs.sentry.io/platforms/python/configuration/options/

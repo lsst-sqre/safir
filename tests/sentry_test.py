@@ -1,5 +1,7 @@
 """Tests for Sentry helpers."""
 
+import logging
+from collections.abc import Generator
 from datetime import timedelta
 from typing import override
 from unittest.mock import ANY
@@ -7,11 +9,18 @@ from unittest.mock import ANY
 import pytest
 import sentry_sdk
 import structlog
+from sentry_sdk.envelope import Envelope
+from sentry_sdk.integrations.logging import LoggingIntegration
 
-from safir.sentry import duration, report_exception
+from safir.sentry import duration, initialize_sentry, report_exception
 from safir.slack.blockkit import SentryEventInfo, SlackException
 from safir.slack.webhook import SlackIgnoredException, SlackWebhookClient
-from safir.testing.sentry import Captured
+from safir.testing.sentry import (
+    Captured,
+    TestTransport,
+    capture_events_fixture,
+    sentry_init_fixture,
+)
 from safir.testing.slack._mocks import MockSlackWebhook
 
 
@@ -160,3 +169,107 @@ def test_duration(sentry_combo_items: Captured) -> None:
     finished = duration(span)
     assert finished > timedelta(seconds=0)
     assert duration(span) == finished
+
+
+@pytest.fixture
+def sentry_env(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+    """Set the Sentry environment variables and restore the Sentry client."""
+    monkeypatch.setenv("SENTRY_DSN", "https://public@sentry.example.com/1")
+    monkeypatch.setenv("SENTRY_ENVIRONMENT", "some_env")
+    with sentry_init_fixture():
+        yield
+        sentry_sdk.get_client().close()
+
+
+def _capture_item_types(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record the type of every envelope item sent to Sentry."""
+    transport = sentry_sdk.get_client().transport
+    assert transport
+    old_capture_envelope = transport.capture_envelope
+    types: list[str] = []
+
+    def capture_envelope(envelope: Envelope) -> None:
+        types.extend(str(item.type) for item in envelope)
+        old_capture_envelope(envelope)
+
+    monkeypatch.setattr(transport, "capture_envelope", capture_envelope)
+    return types
+
+
+def _raise_with_locals() -> None:
+    token = "some-token"
+    remote_addr = "192.0.2.1"
+    harmless = "ok"
+    raise ValueError(f"{token} {remote_addr} {harmless}")
+
+
+@pytest.mark.usefixtures("sentry_env")
+def test_initialize_sentry_data_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    initialize_sentry(release="1.0.0", transport=TestTransport())
+    captured = capture_events_fixture(monkeypatch)()
+
+    options = sentry_sdk.get_client().options
+    assert options["release"] == "1.0.0"
+    assert options["environment"] == "some_env"
+    data_collection = options["data_collection"]
+    assert data_collection["user_info"] is False
+    assert data_collection["http_bodies"] == []
+    assert data_collection["database_query_data"] is False
+
+    try:
+        _raise_with_locals()
+    except ValueError as e:
+        sentry_sdk.capture_exception(e)
+
+    (error,) = captured.errors
+    frame = error["exception"]["values"][0]["stacktrace"]["frames"][-1]
+    assert frame["vars"] == {
+        "token": "'[Filtered]'",
+        "remote_addr": "'[Filtered]'",
+        "harmless": "'ok'",
+    }
+
+
+@pytest.mark.usefixtures("sentry_env")
+def test_initialize_sentry_logging(monkeypatch: pytest.MonkeyPatch) -> None:
+    initialize_sentry(release="1.0.0", transport=TestTransport())
+    captured = capture_events_fixture(monkeypatch)()
+    item_types = _capture_item_types(monkeypatch)
+
+    logger = logging.getLogger(__name__)
+    logger.warning("Some warning")
+    logger.error("Some error")
+    sentry_sdk.flush()
+
+    (error,) = captured.errors
+    assert error["logentry"]["formatted"] == "Some error"
+    assert item_types == ["event"]
+
+
+@pytest.mark.usefixtures("sentry_env")
+def test_initialize_sentry_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    initialize_sentry(
+        release="1.0.0",
+        transport=TestTransport(),
+        data_collection={"stack_frame_variables": False},
+        integrations=[LoggingIntegration(level=None, event_level=None)],
+    )
+    captured = capture_events_fixture(monkeypatch)()
+
+    data_collection = sentry_sdk.get_client().options["data_collection"]
+    assert data_collection["stack_frame_variables"] is False
+    assert data_collection["user_info"] is False
+
+    logging.getLogger(__name__).error("Some error")
+    assert captured.errors == []
+
+    try:
+        _raise_with_locals()
+    except ValueError as e:
+        sentry_sdk.capture_exception(e)
+
+    (error,) = captured.errors
+    frame = error["exception"]["values"][0]["stacktrace"]["frames"][-1]
+    assert "vars" not in frame
