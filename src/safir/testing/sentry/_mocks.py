@@ -24,7 +24,7 @@ Taken from the `Sentry Python SDK's unit tests
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 # IN THE SOFTWARE.
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, override
 
 from sentry_sdk.envelope import Envelope
@@ -32,8 +32,8 @@ from sentry_sdk.transport import Transport
 
 __all__ = [
     "Attachment",
+    "CaptureTransport",
     "Captured",
-    "TestTransport",
 ]
 
 
@@ -56,31 +56,50 @@ class Captured:
     Sentry sends with it.
     """
 
-    errors: list[dict[str, Any]]
+    errors: list[dict[str, Any]] = field(default_factory=list)
     """Captured error events."""
 
-    attachments: list[Attachment]
+    attachments: list[Attachment] = field(default_factory=list)
     """Captured attachments."""
 
-    spans: list[dict[str, Any]]
+    spans: list[dict[str, Any]] = field(default_factory=list)
     """Finished spans, in the order they finished."""
 
-    logs: list[dict[str, Any]]
+    logs: list[dict[str, Any]] = field(default_factory=list)
     """Captured Sentry logs."""
 
-    metrics: list[dict[str, Any]]
+    metrics: list[dict[str, Any]] = field(default_factory=list)
     """Captured Sentry metrics."""
 
 
-class TestTransport(Transport):
-    """A transport that doesn't actually transport anything."""
+class CaptureTransport(Transport):
+    """Sentry transport that stores errors and attachments.
 
-    __test__ = False
-    """Tell pytest that this is not a test class."""
+    Parameters
+    ----------
+    captured
+        Container in which to store them.
+    """
 
-    def __init__(self) -> None:
-        Transport.__init__(self)
+    def __init__(self, captured: Captured) -> None:
+        super().__init__()
+        self._captured = captured
 
     @override
     def capture_envelope(self, envelope: Envelope) -> None:
-        """No-op capture_envelope for tests."""
+        for item in envelope:
+            match item.headers.get("type"):
+                case "event":
+                    if item.payload.json is None:
+                        raise ValueError("Sentry event has no JSON payload")
+                    self._captured.errors.append(item.payload.json)
+                case "attachment":
+                    self._captured.attachments.append(
+                        Attachment(
+                            filename=item.headers["filename"],
+                            bytes=item.payload.get_bytes(),
+                            content_type=item.headers["content_type"],
+                        )
+                    )
+                case _:
+                    pass

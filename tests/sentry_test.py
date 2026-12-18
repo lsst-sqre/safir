@@ -12,14 +12,10 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sentry_sdk import logger as sentry_logger
 
-from safir.sentry import duration, report_exception
+from safir.sentry import duration, initialize_sentry, report_exception
 from safir.slack.blockkit import SentryEventInfo, SlackException
 from safir.slack.webhook import SlackIgnoredException, SlackWebhookClient
-from safir.testing.sentry import (
-    Captured,
-    capture_events_fixture,
-    sentry_init_fixture,
-)
+from safir.testing.sentry import Captured, capture_sentry
 from safir.testing.slack._mocks import MockSlackWebhook
 
 
@@ -162,6 +158,14 @@ async def test_report_exception_ignores(
     assert sentry_combo_items.errors == []
 
 
+@pytest.fixture
+def sentry_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set the environment variables that initialize_sentry uses."""
+    monkeypatch.setenv("SENTRY_DSN", "https://key@sentry.example.com/1")
+    monkeypatch.setenv("SENTRY_ENVIRONMENT", "some_env")
+    monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "1")
+
+
 def test_spans(sentry_combo_items: Captured) -> None:
     assert sentry_combo_items.spans == []
 
@@ -204,7 +208,7 @@ def test_logs_and_metrics(sentry_combo_items: Captured) -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_no_threads() -> None:
     """Nothing Sentry does in a request starts a background thread."""
     app = FastAPI()
 
@@ -215,9 +219,7 @@ async def test_no_threads(monkeypatch: pytest.MonkeyPatch) -> None:
         raise ValueError("error")
 
     threads = set(threading.enumerate())
-    with sentry_init_fixture() as init:
-        init(traces_sample_rate=1.0)
-        captured = capture_events_fixture(monkeypatch)()
+    with capture_sentry(traces_sample_rate=1.0) as captured:
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         async with AsyncClient(transport=transport, base_url="http://t") as c:
             r = await c.get("/")
@@ -227,6 +229,23 @@ async def test_no_threads(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(captured.logs) == 1
     assert len(captured.metrics) == 1
     assert len(captured.errors) == 1
+
+
+@pytest.mark.usefixtures("sentry_env")
+def test_capture_initialize_sentry(monkeypatch: pytest.MonkeyPatch) -> None:
+    with capture_sentry(initialize_sentry, release="1.0.0") as captured:
+        sentry_sdk.capture_exception(SomeError("woo", "bar"))
+    (error,) = captured.errors
+    assert error["release"] == "1.0.0"
+    assert error["environment"] == "some_env"
+    assert error["tags"] == {"woo": "woo"}
+    assert not sentry_sdk.get_client().is_active()
+
+    # Without a DSN, initialize_sentry does nothing.
+    monkeypatch.delenv("SENTRY_DSN")
+    with pytest.raises(RuntimeError, match="not initialized"):
+        with capture_sentry(initialize_sentry, release="1.0.0"):
+            pass
 
 
 def test_duration(sentry_combo_items: Captured) -> None:

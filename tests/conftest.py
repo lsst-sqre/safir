@@ -42,11 +42,7 @@ from safir.sentry import (
 from safir.testing.data import Data
 from safir.testing.gcs import MockStorageClient, patch_google_storage
 from safir.testing.kubernetes import MockKubernetesApi, patch_kubernetes
-from safir.testing.sentry import (
-    Captured,
-    capture_events_fixture,
-    sentry_init_fixture,
-)
+from safir.testing.sentry import Captured, capture_sentry
 from safir.testing.slack import MockSlackWebhook, mock_slack_webhook
 
 from .support.constants import POSTGRES_IMAGE, REDIS_IMAGE
@@ -348,45 +344,33 @@ async def create_arq_worker(arq_redis: ArqRedis) -> AsyncGenerator[Callable]:
 
 
 @pytest.fixture
-def sentry_fingerprint_items(
-    monkeypatch: pytest.MonkeyPatch,
-) -> Generator[Captured]:
+def sentry_fingerprint_items() -> Generator[Captured]:
     """Mock sentry transport and add env to event fingerprints."""
-    with sentry_init_fixture() as init:
-        init(
-            environment="some_env",
-            traces_sample_rate=1.0,
-            before_send=fingerprint_env_handler,
-        )
-        events = capture_events_fixture(monkeypatch)
-        yield events()
+    with capture_sentry(
+        environment="some_env",
+        traces_sample_rate=1.0,
+        before_send=fingerprint_env_handler,
+    ) as captured:
+        yield captured
 
 
 @pytest.fixture
-def sentry_exception_items(
-    monkeypatch: pytest.MonkeyPatch,
-) -> Generator[Captured]:
+def sentry_exception_items() -> Generator[Captured]:
     """Mock sentry transport and add custom exception info."""
-    with sentry_init_fixture() as init:
-        init(
-            environment="some_env",
-            traces_sample_rate=1.0,
-            before_send=sentry_exception_handler,
-        )
-        events = capture_events_fixture(monkeypatch)
-        yield events()
+    with capture_sentry(
+        environment="some_env",
+        traces_sample_rate=1.0,
+        before_send=sentry_exception_handler,
+    ) as captured:
+        yield captured
 
 
 @pytest.fixture
-def sentry_combo_items(
-    monkeypatch: pytest.MonkeyPatch,
-) -> Generator[Captured]:
+def sentry_combo_items() -> Generator[Captured]:
     """Mock sentry transport and add all recommended before_send processing."""
-    with sentry_init_fixture() as init:
-        init(
-            environment="some_env",
-            traces_sample_rate=1.0,
-            before_send=before_send_handler,
-        )
-        events = capture_events_fixture(monkeypatch)
-        yield events()
+    with capture_sentry(
+        environment="some_env",
+        traces_sample_rate=1.0,
+        before_send=before_send_handler,
+    ) as captured:
+        yield captured

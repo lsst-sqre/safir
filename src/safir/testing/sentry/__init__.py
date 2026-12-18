@@ -1,12 +1,10 @@
 """Helpers for testing Sentry reporting."""
 
-from ._fixtures import capture_events_fixture, sentry_init_fixture
-from ._mocks import Attachment, Captured, TestTransport
+from ._fixtures import capture_sentry
+from ._mocks import Attachment, Captured
 
 __all__ = [
     "Attachment",
     "Captured",
-    "TestTransport",
-    "capture_events_fixture",
-    "sentry_init_fixture",
+    "capture_sentry",
 ]

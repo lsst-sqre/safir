@@ -220,37 +220,56 @@ When you want to handle Exceptions but still send notifications for them, Safir 
 Testing
 =======
 
-Safir includes some functions to build pytest_ fixtures to assert you're sending accurate info with your Sentry events.
+Use `~safir.testing.sentry.capture_sentry` to assert you're sending accurate info with your Sentry events.
+It is a context manager that initializes Sentry, collects everything that would be sent to Sentry into a `~safir.testing.sentry.Captured` container, and restores the previous Sentry client when it exits.
+It takes the same arguments as the `normal sentry init function <https://docs.sentry.io/platforms/python/configuration/options/>`_.
 
-* `~safir.testing.sentry.sentry_init_fixture` will yield a function that can be used to initialize Sentry such that it won't actually try to send any events.
-  It takes the same arguments as the `normal sentry init function <https://docs.sentry.io/platforms/python/configuration/options/>`_.
-  By default, it turns off backpressure handling and session tracking, since they run in background threads.
-* `~safir.testing.sentry.capture_events_fixture` will return a function that will patch the sentry client to collect events into a container instead of sending them over the wire, and return the container.
-  Spans, Sentry logs, and Sentry metrics are added to the container as soon as they are created, rather than batched and sent from a background thread, so tests can check them right away.
+Everything is added to the container immediately, rather than being sent from a background thread, so tests can check it right away.
+Backpressure handling and session tracking are turned off by default, since they also run in background threads.
 
-These can be combined to create a pytest fixture that initializes Sentry in a way specific to your app, and passes the event container to your test function, where you can make assertions against the captured events.
+You will normally want to use this in a pytest_ fixture.
 
 .. code-block:: python
    :caption: conftest.py
 
-   from typing import Generator
+   from collections.abc import Generator
 
    import pytest
    from safir.sentry import before_send_handler
-   from safir.testing.sentry import (
-       Captured,
-       capture_events_fixture,
-       sentry_init_fixture,
-   )
+   from safir.testing.sentry import Captured, capture_sentry
+
+
+   @pytest.fixture
+   def sentry_items() -> Generator[Captured]:
+       """Capture everything that would be sent to Sentry."""
+       with capture_sentry(
+           traces_sample_rate=1.0, before_send=before_send_handler
+       ) as captured:
+           yield captured
+
+To test the Sentry configuration that your app uses in production, pass `~safir.sentry.initialize_sentry` as the first argument.
+It does nothing if ``SENTRY_DSN`` is not set, so set it to a fake DSN.
+
+.. code-block:: python
+   :caption: conftest.py
+
+   from collections.abc import Generator
+
+   import pytest
+   from safir.sentry import initialize_sentry
+   from safir.testing.sentry import Captured, capture_sentry
 
 
    @pytest.fixture
    def sentry_items(monkeypatch: pytest.MonkeyPatch) -> Generator[Captured]:
-       """Mock Sentry transport and yield a list of all published events."""
-       with sentry_init_fixture() as init:
-           init(traces_sample_rate=1.0, before_send=before_send_handler)
-           events = capture_events_fixture(monkeypatch)
-           yield events()
+       """Capture everything that would be sent to Sentry."""
+       monkeypatch.setenv("SENTRY_DSN", "https://key@sentry.example.com/1")
+       monkeypatch.setenv("SENTRY_ENVIRONMENT", "test")
+       monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "1")
+       with capture_sentry(initialize_sentry, release="1.0.0") as captured:
+           yield captured
+
+Then make assertions against the captured items in your tests.
 
 .. code-block:: python
    :caption: my_test.py
