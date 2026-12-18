@@ -1,5 +1,6 @@
 """Tests for Sentry helpers."""
 
+from datetime import timedelta
 from typing import override
 from unittest.mock import ANY
 
@@ -7,7 +8,7 @@ import pytest
 import sentry_sdk
 import structlog
 
-from safir.sentry._helpers import report_exception
+from safir.sentry import duration, report_exception
 from safir.slack.blockkit import SentryEventInfo, SlackException
 from safir.slack.webhook import SlackIgnoredException, SlackWebhookClient
 from safir.testing.sentry import Captured
@@ -151,3 +152,11 @@ async def test_report_exception_ignores(
 
     assert mock_slack.messages == []
     assert sentry_combo_items.errors == []
+
+
+def test_duration(sentry_combo_items: Captured) -> None:
+    with sentry_sdk.start_span(name="test") as span:
+        assert duration(span) >= timedelta(seconds=0)
+    finished = duration(span)
+    assert finished > timedelta(seconds=0)
+    assert duration(span) == finished
