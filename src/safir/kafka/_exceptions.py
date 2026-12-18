@@ -51,9 +51,11 @@ class FastStreamErrorHandler:
        from safir.kafka import FastStreamErrorHandler
        from safir.sentry import initialize_sentry
 
+       from . import __version__
+
        # If a Sentry DSN is provided in an environment variable, then
        # exceptions will be reported to Sentry.
-       initialize_sentry()
+       initialize_sentry(release=__version__)
 
        error_handler = FastStreamErrorHandler()
 

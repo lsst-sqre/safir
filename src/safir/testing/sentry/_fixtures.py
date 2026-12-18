@@ -1,7 +1,7 @@
 """Fixtures for captured Sentry information and transport.
 
 Taken from the `Sentry Python SDK's unit tests
-<https://github.com/getsentry/sentry-python/blob/c6a89d64db965fe0ece6de10df38ab936af8f5e4/tests/conftest.py>`__.
+<https://github.com/getsentry/sentry-python/blob/3.1.0/tests/conftest.py>`__.
 """
 
 # Copyright (c) 2018 Functional Software, Inc. dba Sentry
@@ -24,84 +24,99 @@ Taken from the `Sentry Python SDK's unit tests
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 # IN THE SOFTWARE.
 
-import contextlib
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
-import pytest
 import sentry_sdk
-from sentry_sdk.envelope import Envelope
 
-from ._mocks import Attachment, Captured, TestTransport
+from ._mocks import Captured, CaptureTransport
 
-__all__ = [
-    "capture_events_fixture",
-    "sentry_init_fixture",
-]
+__all__ = ["capture_sentry"]
 
 
-@contextlib.contextmanager
-def sentry_init_fixture() -> Generator[Callable[..., None]]:
-    """Return an init function that injects a no-op transport."""
+@contextmanager
+def capture_sentry(
+    init: Callable[..., Any] = sentry_sdk.init, **options: Any
+) -> Generator[Captured]:
+    """Initialize Sentry and capture everything that would be sent to it.
 
-    def inner(*a: Any, **kw: Any) -> None:
-        kw.setdefault("transport", TestTransport())
-        client = sentry_sdk.Client(*a, **kw)
-        sentry_sdk.get_global_scope().set_client(client)
+    Nothing is sent over the network. The previous Sentry client is restored
+    when the context manager exits.
 
-    old_client = sentry_sdk.get_global_scope().client
+    Parameters
+    ----------
+    init
+        Function that initializes Sentry. It must pass any keyword arguments
+        it doesn't recognize to ``sentry_sdk.init``, as
+        `~safir.sentry.initialize_sentry` does.
+    **options
+        Arguments to pass to ``init``. Backpressure handling and session
+        tracking are turned off by default, since they run in background
+        threads.
+
+    Yields
+    ------
+    Captured
+        Container for the captured items.
+
+    Raises
+    ------
+    RuntimeError
+        Raised if ``init`` did not initialize Sentry. For
+        `~safir.sentry.initialize_sentry`, this normally means that the
+        ``SENTRY_DSN`` environment variable is not set.
+    """
+    captured = Captured()
+    transport = CaptureTransport(captured)
+    options.setdefault("enable_backpressure_handling", False)
+    options.setdefault("auto_session_tracking", False)
+
+    scope = sentry_sdk.get_global_scope()
+    old_client = scope.client
     try:
-        sentry_sdk.get_current_scope().set_client(None)
-        yield inner
+        init(transport=transport, **options)
+        client = sentry_sdk.get_client()
+        if client.transport is not transport:
+            raise RuntimeError("Sentry was not initialized")
+
+        # Sentry normally batches these and sends them from background
+        # threads. Record them synchronously instead.
+        for name, items in (
+            ("log_batcher", captured.logs),
+            ("metrics_batcher", captured.metrics),
+            ("span_batcher", captured.spans),
+        ):
+            setattr(client, name, _Recorder(items))
+
+        yield captured
     finally:
-        sentry_sdk.get_global_scope().set_client(old_client)
+        scope.set_client(old_client)
 
 
-def capture_events_fixture(
-    monkeypatch: pytest.MonkeyPatch,
-) -> Callable[[], Captured]:
-    """Return a function that returns a container with items sent to Sentry."""
+class _Recorder:
+    """Replacement for a Sentry batcher that records each item it is given.
 
-    def inner() -> Captured:
-        test_client = sentry_sdk.get_client()
-        if test_client.transport is None:
-            msg = "Error patching Sentry transport: client.transport is None"
-            raise RuntimeError(msg)
-        old_capture_envelope = test_client.transport.capture_envelope
+    Sentry adds logs, metrics, and spans to a batcher, which sends them from a
+    background thread. This records them immediately instead.
 
-        captured = Captured(errors=[], transactions=[], attachments=[])
+    Parameters
+    ----------
+    items
+        List to which to append each item.
+    """
 
-        def append(envelope: Envelope) -> None:
-            for item in envelope:
-                match item.headers.get("type"):
-                    case "event":
-                        if item.payload.json is None:
-                            raise ValueError(
-                                "Sentry event unexpectedly missing json"
-                                " payload"
-                            )
-                        captured.errors.append(item.payload.json)
-                    case "transaction":
-                        if item.payload.json is None:
-                            raise ValueError(
-                                "Sentry transaction unexpectedly missing json"
-                                " payload"
-                            )
-                        captured.transactions.append(item.payload.json)
-                    case "attachment":
-                        captured.attachments.append(
-                            Attachment(
-                                filename=item.headers["filename"],
-                                bytes=item.payload.get_bytes(),
-                                content_type=item.headers["content_type"],
-                            )
-                        )
-                    case _:
-                        pass
-            return old_capture_envelope(envelope)
+    def __init__(self, items: list[dict[str, Any]]) -> None:
+        self._items = items
 
-        monkeypatch.setattr(test_client.transport, "capture_envelope", append)
+    def add(self, item: Mapping[str, Any]) -> None:
+        """Record an item, without the SDK's internal keys."""
+        self._items.append(
+            {k: v for k, v in item.items() if not k.startswith("_")}
+        )
 
-        return captured
+    def flush(self) -> None:
+        """Do nothing, since items are recorded when they are added."""
 
-    return inner
+    def kill(self) -> None:
+        """Do nothing, since there is no background thread to stop."""

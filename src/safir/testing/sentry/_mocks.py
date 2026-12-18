@@ -1,7 +1,7 @@
 """Mocks for captured Sentry information and transport.
 
 Taken from the `Sentry Python SDK's unit tests
-<https://github.com/getsentry/sentry-python/blob/c6a89d64db965fe0ece6de10df38ab936af8f5e4/tests/conftest.py>`__.
+<https://github.com/getsentry/sentry-python/blob/3.1.0/tests/conftest.py>`__.
 """
 
 # Copyright (c) 2018 Functional Software, Inc. dba Sentry
@@ -24,7 +24,7 @@ Taken from the `Sentry Python SDK's unit tests
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 # IN THE SOFTWARE.
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, override
 
 from sentry_sdk.envelope import Envelope
@@ -32,8 +32,8 @@ from sentry_sdk.transport import Transport
 
 __all__ = [
     "Attachment",
+    "CaptureTransport",
     "Captured",
-    "TestTransport",
 ]
 
 
@@ -48,19 +48,58 @@ class Attachment:
 
 @dataclass
 class Captured:
-    """A container for interesting items sent to Sentry."""
+    """A container for interesting items sent to Sentry.
 
-    errors: list[dict[str, Any]]
-    transactions: list[dict[str, Any]]
-    attachments: list[Attachment]
+    Logs, metrics, and spans are recorded as soon as they are created, rather
+    than batched and sent from a background thread. Each value in their
+    ``attributes`` is the bare value, without the type information that
+    Sentry sends with it.
+    """
+
+    errors: list[dict[str, Any]] = field(default_factory=list)
+    """Captured error events."""
+
+    attachments: list[Attachment] = field(default_factory=list)
+    """Captured attachments."""
+
+    spans: list[dict[str, Any]] = field(default_factory=list)
+    """Finished spans, in the order they finished."""
+
+    logs: list[dict[str, Any]] = field(default_factory=list)
+    """Captured Sentry logs."""
+
+    metrics: list[dict[str, Any]] = field(default_factory=list)
+    """Captured Sentry metrics."""
 
 
-class TestTransport(Transport):
-    """A transport that doesn't actually transport anything."""
+class CaptureTransport(Transport):
+    """Sentry transport that stores errors and attachments.
 
-    def __init__(self) -> None:
-        Transport.__init__(self)
+    Parameters
+    ----------
+    captured
+        Container in which to store them.
+    """
+
+    def __init__(self, captured: Captured) -> None:
+        super().__init__()
+        self._captured = captured
 
     @override
     def capture_envelope(self, envelope: Envelope) -> None:
-        """No-op capture_envelope for tests."""
+        for item in envelope:
+            match item.headers.get("type"):
+                case "event":
+                    if item.payload.json is None:
+                        raise ValueError("Sentry event has no JSON payload")
+                    self._captured.errors.append(item.payload.json)
+                case "attachment":
+                    self._captured.attachments.append(
+                        Attachment(
+                            filename=item.headers["filename"],
+                            bytes=item.payload.get_bytes(),
+                            content_type=item.headers["content_type"],
+                        )
+                    )
+                case _:
+                    pass
