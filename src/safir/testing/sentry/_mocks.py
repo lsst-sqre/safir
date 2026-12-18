@@ -1,7 +1,7 @@
 """Mocks for captured Sentry information and transport.
 
 Taken from the `Sentry Python SDK's unit tests
-<https://github.com/getsentry/sentry-python/blob/c6a89d64db965fe0ece6de10df38ab936af8f5e4/tests/conftest.py>`__.
+<https://github.com/getsentry/sentry-python/blob/3.1.0/tests/conftest.py>`__.
 """
 
 # Copyright (c) 2018 Functional Software, Inc. dba Sentry
@@ -51,12 +51,24 @@ class Captured:
     """A container for interesting items sent to Sentry."""
 
     errors: list[dict[str, Any]]
-    transactions: list[dict[str, Any]]
+    """Error events sent to Sentry."""
+
+    spans: list[dict[str, Any]]
+    """Spans sent to Sentry.
+
+    Each span is a dictionary in the Sentry span format, except that the
+    values of ``attributes`` are the plain attribute values rather than
+    dictionaries of type and value. Each span is added when it finishes.
+    """
+
     attachments: list[Attachment]
+    """Attachments sent to Sentry."""
 
 
 class TestTransport(Transport):
     """A transport that doesn't actually transport anything."""
+
+    __test__ = False
 
     def __init__(self) -> None:
         Transport.__init__(self)

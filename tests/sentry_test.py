@@ -1,6 +1,7 @@
 """Tests for Sentry helpers."""
 
 import logging
+import threading
 from collections.abc import Generator
 from datetime import timedelta
 from typing import override
@@ -273,3 +274,34 @@ def test_initialize_sentry_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     (error,) = captured.errors
     frame = error["exception"]["values"][0]["stacktrace"]["frames"][-1]
     assert "vars" not in frame
+
+
+def test_capture_spans(sentry_combo_items: Captured) -> None:
+    with sentry_sdk.start_span(
+        name="outer", attributes={"sentry.op": "test.outer"}
+    ):
+        with sentry_sdk.start_span(
+            name="inner", attributes={"sentry.op": "test.inner", "foo": "bar"}
+        ):
+            pass
+        assert [s["name"] for s in sentry_combo_items.spans] == ["inner"]
+
+    inner, outer = sentry_combo_items.spans
+    assert outer["name"] == "outer"
+    assert outer["is_segment"]
+    assert outer["attributes"]["sentry.op"] == "test.outer"
+    assert inner["parent_span_id"] == outer["span_id"]
+    assert inner["attributes"]["sentry.op"] == "test.inner"
+    assert inner["attributes"]["foo"] == "bar"
+
+
+@pytest.mark.usefixtures("sentry_combo_items")
+def test_no_background_threads() -> None:
+    before = set(threading.enumerate())
+
+    with sentry_sdk.start_span(name="span"):
+        sentry_sdk.logger.info("Some log message")
+        sentry_sdk.metrics.count("some.metric", 1)
+        sentry_sdk.capture_exception(ValueError("Some error"))
+
+    assert set(threading.enumerate()) - before == set()
