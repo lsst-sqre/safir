@@ -88,14 +88,14 @@ By default, the Sentry SDK sends request bodies, cookies, and the values of loca
 `~safir.sentry.initialize_sentry` sets a more restrictive `data_collection`_ option:
 
 * Cookies, request and response bodies, user information, database query parameters, queue messages, and GraphQL, generative AI, and MCP content are not collected.
-* Headers, query parameters, and local variables in stack traces are collected, but their values are filtered if their names look sensitive.
+* Local variables in stack traces are not collected.
+* Headers and query parameters are collected, but their values are filtered if their names look sensitive.
 
-.. warning::
-
-   Only the names of local variables are checked, not their contents.
-   A secret inside a dictionary or other data structure will still be sent to Sentry.
-   This includes the ``scope`` and ``request`` variables in Starlette and FastAPI stack frames, which contain the unfiltered request headers, including ``Authorization`` and ``Cookie``.
-   Use `pydantic.SecretStr` to hold secrets wherever possible.
+Local variables are turned off because Sentry can only filter them by name, not by contents.
+Secrets inside other data structures would still be sent.
+For example, asyncpg stack frames for a failed database connection contain the database password in a tuple of connection parameters, which neither the Sentry SDK nor Sentry's server-side data scrubbing removes.
+Client IP addresses in the request headers held by Starlette stack frames are not filtered either.
+If you turn local variables back on, use `pydantic.SecretStr` to hold secrets wherever possible.
 
 To change some of these settings, pass ``data_collection`` to `~safir.sentry.initialize_sentry`.
 Each top-level key replaces the Safir default for that key, and the rest of the defaults still apply.

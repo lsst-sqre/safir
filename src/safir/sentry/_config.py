@@ -35,13 +35,17 @@ _DEFAULT_DATA_COLLECTION: DataCollectionUserOptions = {
     "mcp": {"inputs": False, "outputs": False},
     "database_query_data": False,
     "queues": False,
-    "stack_frame_variables": {"mode": "denylist", "terms": ["cookie"]},
+    "stack_frame_variables": False,
 }
 """Default restrictions on the data that Sentry collects.
 
 The defaults in the Sentry SDK send request bodies, cookies, and the values of
 local variables without filtering out secrets. The terms are added to the
 SDK's own list of sensitive terms, and match any part of a name.
+
+Local variables are not collected at all, since filtering only checks their
+names. Secrets nested inside them would still be sent, such as the database
+password in the connection parameters in asyncpg stack frames.
 """
 
 
@@ -103,9 +107,9 @@ def initialize_sentry(release: str, **additional_kwargs: Any) -> None:
 
     Two defaults differ from those of the Sentry SDK:
 
-    * Data that may contain secrets or identify users, such as cookies and
-      request bodies, is not collected, and local variables with
-      sensitive-looking names are filtered out of stack traces.
+    * Data that may contain secrets or identify users, such as cookies,
+      request bodies, and the values of local variables in stack traces, is
+      not collected.
     * Messages logged at the error level or higher create Sentry events.
 
     Parameters

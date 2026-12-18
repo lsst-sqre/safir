@@ -304,12 +304,18 @@ def test_initialize_secrets() -> None:
         assert "192.0.2.1" not in serialized
         assert "harmless-query" in serialized
 
+    # Secrets nested inside local variables can't be filtered by name, so no
+    # local variables should be sent.
     frames = error["exception"]["values"][0]["stacktrace"]["frames"]
     assert frames[-1]["function"] == "fail"
-    local_vars = frames[-1]["vars"]
-    assert local_vars["harmless"] == "'harmless-local'"
-    assert "secret-" not in json.dumps(local_vars["password"])
-    assert "secret-" not in json.dumps(local_vars["cookie"])
+    assert all("vars" not in f for f in frames)
+
+    # Nothing else in the event should contain a secret either, apart from
+    # the source code of this test in the context lines of its frames.
+    for frame in frames:
+        for key in ("pre_context", "context_line", "post_context"):
+            frame.pop(key, None)
+    assert "secret-" not in json.dumps(error)
 
 
 @pytest.mark.usefixtures("sentry_env")
