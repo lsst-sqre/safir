@@ -77,6 +77,7 @@ def test_format_datetime_for_logging() -> None:
     [
         pytest.param(value, expected, id=value)
         for value, expected in (
+            ("0s", timedelta(0)),
             ("1w", timedelta(weeks=1)),
             ("1week", timedelta(weeks=1)),
             ("2weeks", timedelta(weeks=2)),
@@ -127,3 +128,15 @@ def test_parse_timdelta_errors() -> None:
         parse_timedelta("3s4m")
     with pytest.raises(ValueError, match="Could not parse"):
         parse_timedelta("4weeks 36ms")
+
+
+@pytest.mark.parametrize("value", ["", "   ", "\t\n"])
+def test_parse_timedelta_blank(value: str) -> None:
+    with pytest.raises(ValueError, match="Could not parse"):
+        parse_timedelta(value)
+
+
+@pytest.mark.parametrize("value", ["2026-01-01\n", "2026-01-01T00:00:00Z\n"])
+def test_parse_isodatetime_trailing_newline(value: str) -> None:
+    with pytest.raises(ValueError, match="does not match IVOA format"):
+        parse_isodatetime(value)
