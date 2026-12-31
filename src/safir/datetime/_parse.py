@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timedelta
 
 _IVOA_TIMESTAMP_PATTERN = re.compile(
-    r"(?P<timestamp>\d{4}-\d\d-\d\d(?P<time>T\d\d:\d\d:\d\d(\.\d\d\d)?)?)Z?$"
+    r"(?P<timestamp>\d{4}-\d\d-\d\d(?P<time>T\d\d:\d\d:\d\d(\.\d\d\d)?)?)Z?"
 )
 """Regular expression matching an IVOA DALI timestamp."""
 
@@ -13,7 +13,7 @@ _TIMEDELTA_PATTERN = re.compile(
     r"((?P<days>\d+?)\s*(days|day|d))?\s*"
     r"((?P<hours>\d+?)\s*(hours|hour|hr|h))?\s*"
     r"((?P<minutes>\d+?)\s*(minutes|minute|mins|min|m))?\s*"
-    r"((?P<seconds>\d+?)\s*(seconds|second|secs|sec|s))?$"
+    r"((?P<seconds>\d+?)\s*(seconds|second|secs|sec|s))?"
 )
 """Regular expression pattern for a time duration."""
 
@@ -50,7 +50,7 @@ def parse_isodatetime(time_string: str) -> datetime:
     type instead of this function. Using a model will be the normal case; this
     function is primarily useful in tests.
     """
-    if m := re.match(_IVOA_TIMESTAMP_PATTERN, time_string):
+    if m := _IVOA_TIMESTAMP_PATTERN.fullmatch(time_string):
         timestamp = m.group("timestamp")
         if not m.group("time"):
             timestamp += "T00:00:00"
@@ -97,8 +97,8 @@ def parse_timedelta(text: str) -> timedelta:
     ValueError
         Raised if the string is not in a valid format.
     """
-    m = _TIMEDELTA_PATTERN.match(text.strip())
-    if m is None:
+    m = _TIMEDELTA_PATTERN.fullmatch(text.strip())
+    if m is None or not m[0]:
         raise ValueError(f"Could not parse {text!r} as a time duration")
     td_args = {k: int(v) for k, v in m.groupdict().items() if v is not None}
     return timedelta(**td_args)
